@@ -1,6 +1,6 @@
 import { useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
-import { ArrowUpRight, Check, ChevronDown, Circle, Command, Hash, Image as ImageIcon, MessageSquare, Minus, MousePointer2, Paintbrush, Pencil, PenTool, Square, Star, Triangle, Type, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Circle, Command, Hand, Hash, Image as ImageIcon, MessageSquare, Minus, MousePointer2, Paintbrush, Pencil, PenTool, Square, Star, Triangle, Type, X } from "lucide-react";
 import { isInk, primitives, type Primitive } from "../model/drawing";
 import type { FigmaTool } from "../model/types";
 import type { StrokeStyle } from "../editor/canvas/DrawingSurface";
@@ -52,7 +52,6 @@ export function FigmaToolbar({
 
       className="relative z-30 flex items-center gap-0.5 rounded-2xl border border-[var(--border-base)] bg-[var(--bg-surface)]/95 px-2 py-1.5 shadow-[var(--shadow-panel)] backdrop-blur-xl"
     >
-      {/* 1. Move Tool (Single, clean tool button without hand/scale) */}
       <button
         type="button"
         onClick={() => {
@@ -65,6 +64,11 @@ export function FigmaToolbar({
         className={`${baseButton} px-2 ${isToolActive("move") ? activeButton : inactiveButton}`}
       >
         <MousePointer2 className="size-4" />
+      </button>
+      <button type="button" title="Hand (H)" aria-label="Hand (H)" aria-pressed={isToolActive("hand")} disabled={disabled}
+        className={`${baseButton} px-2 ${isToolActive("hand") ? activeButton : inactiveButton}`}
+        onClick={() => onSelectTool("hand")}>
+        <Hand className="size-4" />
       </button>
 
       <div className="mx-1 h-5 w-px bg-[var(--border-base)]" />

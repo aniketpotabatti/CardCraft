@@ -1,6 +1,6 @@
 import { remapPaintSources } from "./paints";
 import { continuesSliderDrag } from "./slider-history";
-import { addToFrameTree, subtreeIds, orderedLayers } from "./frames";
+import { addToFrameTree, groupableLayers, isGroup, subtreeIds, orderedLayers } from "./frames";
 import { isOutline, type DrawingTool } from "./drawing";
 import type { ShapeLayer, StrokeStyle } from "./types";
 import { temporal } from "zundo";
@@ -22,11 +22,12 @@ import {
   syncCounters,
 } from "./document";
 import { STARTER_TEMPLATES } from "./templates";
+import { assetSource, type UnsplashAttribution } from "../lib/asset-source";
 import { aspectById } from "./presets";
 import { imageSlots, textSlots } from "./layouts";
 import type { SafeGuidePreset } from "./safe-guides";
 import { readStoredValue, writeStoredValue } from "../lib/safe-storage";
-import { isProjectDocument } from "./validation";
+import { isProjectDocument, MAX_PROJECT_PAGES } from "./validation";
 
 // Maximum time (ms) to wait for each IndexedDB read during hydration.
 // A stalled read degrades to empty data so the studio always mounts.
@@ -55,6 +56,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<TimeoutR
 }
 
 export interface AssetInfo {
+  unsplash?: UnsplashAttribution;
   url: string;
   name?: string;
   folder?: string;
@@ -115,12 +117,12 @@ interface EditorActions {
   updateLayers: (updates: { id: string; patch: Partial<Layer> }[]) => void;
   addText: (text?: string) => void;
   addShape: (shape?: DrawingTool, bounds?: Partial<ShapeLayer>) => void;
-  placeImage: (assetId: string, slotId?: string, videoAssetId?: string) => void;
+  placeImage: (assetId: string, slotId?: string, videoAssetId?: string, pageId?: string) => void;
   setImageAsBackground: (layerId: string) => void;
   registerAsset: (id: string, info: AssetInfo) => void;
   moveLayer: (id: string, direction: "up" | "down" | "top" | "bottom") => void;
   moveLayers: (ids: string[], direction: "up" | "down" | "top" | "bottom") => void;
-  loadTemplate: (templateId: string) => void;
+  loadTemplate: (templateId: string, pageIndex?: number) => void;
   loadSlideTemplate: (slide: Slide) => void;
   setZoom: (zoom: number) => void;
   deleteAsset: (id: string) => void;
@@ -332,14 +334,14 @@ export const useEditorStore = create<Store>()(
             const savedBrandKits = brandResult?.value ?? [];
             const assets: Record<string, AssetInfo> = { ...get().assets };
 
-            for (const [id, blob] of Object.entries(blobs)) {
-              if (assets[id] || !(blob instanceof Blob)) continue;
+            await Promise.all(Object.entries(blobs).map(async ([id, blob]) => {
+              if (assets[id] || !(blob instanceof Blob)) return;
               try {
-                assets[id] = { url: URL.createObjectURL(blob), ...assetMetadata[id] };
+                assets[id] = { ...await assetSource(blob), ...assetMetadata[id] };
               } catch (error) {
                 console.warn(`Could not restore image asset ${id}`, error);
               }
-            }
+            }));
 
             const projectChangedDuringHydration = get().project !== projectAtHydrationStart || get().hydrationAbandoned;
             if (saved?.slides?.length && !projectChangedDuringHydration) {
@@ -610,9 +612,9 @@ export const useEditorStore = create<Store>()(
         };
       }),
 
-      placeImage: (assetId, slotId, videoAssetId) =>
+      placeImage: (assetId, slotId, videoAssetId, pageId) =>
         set((state) => {
-          const slide = state.project.slides.find((item) => item.id === state.selectedSlideId);
+          const slide = state.project.slides.find((item) => item.id === (pageId ?? state.selectedSlideId));
           if (!slide) return state;
           const occupied = new Set(
             slide.layers.filter(isImageLayer).map((layer) => layer.slotId).filter(Boolean),
@@ -620,20 +622,29 @@ export const useEditorStore = create<Store>()(
           const slot =
             imageSlots(slide).find((item) => item.id === slotId) ??
             imageSlots(slide).find((item) => !occupied.has(item.id));
+          const asset = state.assets[assetId];
+          const dimensions = asset?.unsplash && asset.width && asset.height
+            ? Math.min(Math.max(1, slide.width - slide.padding * 2) / asset.width,
+              Math.max(1, (slide.height - slide.padding * 2) * 0.6) / asset.height)
+            : undefined;
+          const width = dimensions ? asset.width! * dimensions : slide.width - slide.padding * 2;
+          const height = dimensions ? asset.height! * dimensions : (slide.height - slide.padding * 2) * 0.6;
           const layer = createImageLayer({
             assetId, videoAssetId,
             slotId: slot?.id,
-            x: slot?.x ?? slide.padding,
-            y: slot?.y ?? slide.padding,
-            width: slot?.width ?? slide.width - slide.padding * 2,
-            height: slot?.height ?? (slide.height - slide.padding * 2) * 0.6,
+            x: slot?.x ?? (dimensions ? (slide.width - width) / 2 : slide.padding),
+            y: slot?.y ?? (dimensions ? (slide.height - height) / 2 : slide.padding),
+            width: slot?.width ?? width,
+            height: slot?.height ?? height,
             cornerRadius: Math.max(0, slide.cornerRadius),
           });
           return {
-            selectedLayerIds: [layer.id],
+            ...(slide.id === state.selectedSlideId ? { selectedLayerIds: [layer.id] } : {}),
             project: patchActiveSlide(state.project, slide.id, (current) => ({
               ...current,
-              layers: addToFrameTree(current.layers, layer),
+              layers: current.layoutId === "full-bleed-hero" && slot?.id === "image-1"
+                ? [layer, ...current.layers]
+                : addToFrameTree(current.layers, layer),
             })),
           };
         }),
@@ -684,17 +695,20 @@ export const useEditorStore = create<Store>()(
 
       setZoom: (zoom) => set({ zoom: Math.min(2.5, Math.max(0.4, zoom)) }),
 
-      loadTemplate: (templateId) =>
+      loadTemplate: (templateId, pageIndex) =>
         set((state) => {
           const tmpl = STARTER_TEMPLATES.find((t) => t.id === templateId);
           if (!tmpl) return state;
-          const newSlide = tmpl.create();
+          const pages = tmpl.createPages();
+          const slides = pageIndex === undefined ? pages : pages.slice(pageIndex, pageIndex + 1);
+          const first = slides[0];
+          if (!first || state.project.slides.length + slides.length > MAX_PROJECT_PAGES) return state;
           return {
-            selectedSlideId: newSlide.id,
-            selectedLayerIds: newSlide.layers[0]?.id ? [newSlide.layers[0]?.id] : [],
+            selectedSlideId: first.id,
+            selectedLayerIds: [],
             project: syncCounters({
               ...state.project,
-              slides: [...state.project.slides, newSlide],
+              slides: [...state.project.slides, ...slides],
               updatedAt: Date.now(),
             }),
           };
@@ -702,6 +716,7 @@ export const useEditorStore = create<Store>()(
 
       loadSlideTemplate: (template) =>
         set((state) => {
+          if (state.project.slides.length >= MAX_PROJECT_PAGES) return state;
           const newSlide = duplicateSlide(template);
           return {
             selectedSlideId: newSlide.id,
@@ -833,31 +848,60 @@ export const useEditorStore = create<Store>()(
         };
       }),
 
-      groupLayers: (ids) =>
-        set((state) => {
-          const groupId = nanoid();
-          const idSet = new Set(ids);
-          return {
-            project: patchActiveSlide(state.project, state.selectedSlideId, (slide) => ({
-              ...slide,
-              layers: slide.layers.map((layer) => idSet.has(layer.id) ? { ...layer, groupId } as Layer : layer),
-            })),
-          };
-        }),
+      groupLayers: (ids) => set((state) => {
+        const slide = activeSlide(state);
+        if (!slide) return state;
+        const members = groupableLayers(slide.layers, ids);
+        if (!members.length) return state;
+        const memberIds = new Set(members.map(layer => layer.id));
+        const x = Math.min(...members.map(layer => layer.x));
+        const y = Math.min(...members.map(layer => layer.y));
+        const right = Math.max(...members.map(layer => layer.x + layer.width));
+        const bottom = Math.max(...members.map(layer => layer.y + ("height" in layer
+          ? layer.height : layer.fontSize * layer.lineHeight * layer.text.split("\n").length)));
+        const group: Layer = {
+          id: nanoid(), type: "shape", shape: "rect", isFrame: true, isGroup: true,
+          parentId: members[0].parentId, x, y, width: Math.max(1, right - x), height: Math.max(1, bottom - y),
+          rotation: 0, fill: "#ffffff", fillOpacity: 0, cornerRadius: 0, opacity: 1,
+          name: `Group ${slide.layers.filter(isGroup).length + 1}`,
+        };
+        const last = members[members.length - 1].id;
+        const layers = slide.layers.flatMap(layer => {
+          const next = memberIds.has(layer.id) ? { ...layer, parentId: group.id, groupId: undefined } : layer;
+          return layer.id === last ? [group, next] : [next];
+        });
+        return {
+          selectedLayerIds: [group.id],
+          project: patchActiveSlide(state.project, slide.id, current => ({ ...current, layers })),
+        };
+      }),
 
-      ungroupLayers: (ids) =>
-        set((state) => {
-          const selected = new Set(ids);
-          const slide = state.project.slides.find((item) => item.id === state.selectedSlideId);
-          const groups = new Set(slide?.layers.filter((layer) => selected.has(layer.id)).map((layer) => layer.groupId).filter((id): id is string => !!id));
-          if (!groups.size) return state;
-          return {
-            project: patchActiveSlide(state.project, state.selectedSlideId, (current) => ({
-              ...current,
-              layers: current.layers.map((layer) => groups.has(layer.groupId ?? "") ? { ...layer, groupId: undefined } as Layer : layer),
-            })),
-          };
-        }),
+      ungroupLayers: (ids) => set((state) => {
+        const selected = new Set(ids);
+        const slide = activeSlide(state);
+        if (!slide) return state;
+        const containers = new Map(slide.layers.filter(isGroup).filter(layer => selected.has(layer.id) && !layer.locked).map(layer => [layer.id, layer]));
+        const groups = new Set(slide.layers.filter(layer => selected.has(layer.id) && !layer.locked).flatMap(layer => layer.groupId ? [layer.groupId] : []));
+        if (!groups.size && !containers.size) return state;
+        let layers = slide.layers;
+        const nextSelection = new Set(ids);
+        for (const group of orderedLayers(slide.layers).reverse()) {
+          if (!containers.has(group.id)) continue;
+          const children = layers.filter(layer => layer.parentId === group.id);
+          const childIds = new Set(children.map(layer => layer.id));
+          nextSelection.delete(group.id);
+          children.forEach(child => nextSelection.add(child.id));
+          layers = layers.filter(layer => !childIds.has(layer.id)).flatMap(layer => layer.id === group.id
+            ? children.map(child => ({ ...child, parentId: group.parentId })) : [layer]);
+        }
+        return {
+          selectedLayerIds: [...nextSelection],
+          project: patchActiveSlide(state.project, slide.id, current => ({
+            ...current,
+            layers: layers.map(layer => groups.has(layer.groupId ?? "") ? { ...layer, groupId: undefined } : layer),
+          })),
+        };
+      }),
 
       toggleShortcuts: () =>
         set((state) => ({ showShortcuts: !state.showShortcuts })),

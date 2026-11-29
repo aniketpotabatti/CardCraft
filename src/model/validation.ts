@@ -3,6 +3,8 @@ import { imageAdjustments } from "./paints";
 import { isDrawingTool } from "./drawing";
 import type { Background, Layer, Project, Slide } from "./types";
 
+export const MAX_PROJECT_PAGES = 200;
+
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const hasText = (value: unknown, limit = 1000): value is string => typeof value === "string" && value.length <= limit;
 const finite = (value: unknown, min = -100_000, max = 100_000): value is number => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
@@ -150,6 +152,8 @@ function isSlide(value: unknown): value is Slide {
   if (!finite(value.width, 1, 100_000) || !finite(value.height, 1, 100_000) || !finite(value.padding, 0, 100_000) || !finite(value.gap, 0, 100_000) || !finite(value.cornerRadius, 0, 100_000)) return false;
   if (!value.layers.every(isLayer) || !isRecord(value.watermark)) return false;
   return typeof value.watermark.enabled === "boolean" && finite(value.watermark.size, 0, 100_000)
+    && (value.watermark.brandName === undefined || hasText(value.watermark.brandName, 72))
+    && (value.watermark.socialHandle === undefined || hasText(value.watermark.socialHandle, 72))
     && finite(value.watermark.opacity, 0, 1) && ["tl", "tr", "bl", "bc", "br"].includes(String(value.watermark.position))
     && ["auto", "light", "dark"].includes(String(value.watermark.tone))
     && optionalFinite(value, "paddingX", 0, 100_000) && optionalFinite(value, "paddingY", 0, 100_000)
@@ -165,7 +169,7 @@ function isSlide(value: unknown): value is Slide {
 
 export function isProjectDocument(value: unknown): value is Project {
   if (!isRecord(value) || !hasText(value.id, 256) || !hasText(value.name, 500) || !finite(value.updatedAt, 0, Number.MAX_SAFE_INTEGER)) return false;
-  if (!Array.isArray(value.slides) || value.slides.length < 1 || value.slides.length > 200 || !value.slides.every(isSlide)) return false;
+  if (!Array.isArray(value.slides) || value.slides.length < 1 || value.slides.length > MAX_PROJECT_PAGES || !value.slides.every(isSlide)) return false;
   if (!isRecord(value.brand) || !hasText(value.brand.logoLight, 2_000_000) || !hasText(value.brand.logoDark, 2_000_000)
     || !hasText(value.brand.defaultFont, 128) || !Array.isArray(value.brand.palette) || value.brand.palette.length > 128
     || !value.brand.palette.every((color) => hasText(color, 32))

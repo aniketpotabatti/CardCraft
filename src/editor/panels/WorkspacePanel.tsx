@@ -1,5 +1,5 @@
 import { pageName, layerName } from "../../model/names";
-import { frameAncestors, orderedLayers } from "../../model/frames";
+import { frameAncestors, isGroup, orderedLayers } from "../../model/frames";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -190,6 +190,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
   const layers = slide?.layers ?? [];
   const byId = new Map(layers.map(layer => [layer.id, layer]));
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [renaming, setRenaming] = useState<string>();
   const anchor = useRef<string | null>(null);
   const rows = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
@@ -244,14 +245,26 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                   }`}
                 >
                   {layer.type === "shape" && layer.isFrame && layers.some(child => child.parentId === layer.id) && <button type="button"
-                    aria-label={collapsed.has(layer.id) ? "Expand frame" : "Collapse frame"} aria-expanded={!collapsed.has(layer.id)}
+                    aria-label={`${collapsed.has(layer.id) ? "Expand" : "Collapse"} ${isGroup(layer) ? "group" : "frame"}`} aria-expanded={!collapsed.has(layer.id)}
                     onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(layer.id)) next.delete(layer.id); else next.add(layer.id); return next; })}>
                     {collapsed.has(layer.id) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                   </button>}
-                  <button
+                  {renaming === layer.id ? <input autoFocus aria-label="Group name" defaultValue={label}
+                    className="min-w-0 flex-1 rounded bg-[var(--bg-input)] px-1 text-xs"
+                    onBlur={event => {
+                      const name = event.currentTarget.value.trim();
+                      if (name && name !== label) updateLayer(layer.id, { name });
+                      setRenaming(undefined);
+                    }}
+                    onKeyDown={event => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                      if (event.key === "Escape") { event.stopPropagation(); event.currentTarget.value = label; event.currentTarget.blur(); }
+                    }} /> : <button
                     type="button"
                     aria-pressed={isSelected}
                     onClick={event => selectRow(event, layer.id)}
+                    onDoubleClick={isGroup(layer) ? () => setRenaming(layer.id) : undefined}
+                    onKeyDown={event => { if (isGroup(layer) && event.key === "F2") { event.preventDefault(); setRenaming(layer.id); } }}
                     className="flex min-w-0 flex-1 items-center gap-2 truncate text-left text-xs"
                   >
                     <span className="shrink-0 text-[var(--text-muted)] group-hover:text-inherit">
@@ -262,7 +275,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                       ) : layer.shape === "ellipse" ? (
                         <Circle className="size-3.5" />
                       ) : (
-                        <Hash className="size-3.5" />
+                        isGroup(layer) ? <span aria-hidden="true">▧</span> : <Hash className="size-3.5" />
                       )}
                     </span>
                     <span
@@ -272,7 +285,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                     >
                       {label}
                     </span>
-                  </button>
+                  </button>}
 
                   <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
                     <button

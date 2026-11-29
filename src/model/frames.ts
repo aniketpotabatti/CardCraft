@@ -1,6 +1,7 @@
 import type { Layer, ShapeLayer } from "./types";
 
 export const isFrame = (layer: Layer): layer is ShapeLayer => layer.type === "shape" && layer.isFrame === true;
+export const isGroup = (layer: Layer): layer is ShapeLayer => isFrame(layer) && layer.isGroup === true;
 const height = (layer: Layer) => "height" in layer ? layer.height : layer.fontSize * layer.lineHeight;
 
 export function frameAncestors(layer: Layer, byId: Map<string, Layer>) {
@@ -18,7 +19,7 @@ export function frameAncestors(layer: Layer, byId: Map<string, Layer>) {
 export function addToFrameTree(layers: Layer[], layer: Layer) {
   const contains = (outer: Layer, inner: Layer) => inner.x >= outer.x && inner.y >= outer.y &&
     inner.x + inner.width <= outer.x + outer.width && inner.y + height(inner) <= outer.y + height(outer);
-  const parent = [...layers].reverse().filter(isFrame).filter(frame => frame.visible !== false && contains(frame, layer))
+  const parent = [...layers].reverse().filter(isFrame).filter(frame => !frame.isGroup && frame.visible !== false && contains(frame, layer))
     .sort((a, b) => a.width * a.height - b.width * b.height)[0];
   const added = { ...layer, parentId: parent?.id };
   if (!isFrame(layer)) return [...layers, added];
@@ -33,6 +34,15 @@ export function subtreeIds(layers: Layer[], roots: string[]) {
   const ids = new Set(roots);
   for (const layer of layers) if (frameAncestors(layer, byId).some(parent => ids.has(parent.id))) ids.add(layer.id);
   return ids;
+}
+
+export function groupableLayers(layers: Layer[], ids: string[]) {
+  const selected = new Set(ids);
+  const byId = new Map(layers.map(item => [item.id, item]));
+  const roots = layers.filter(layer => selected.has(layer.id) &&
+    !frameAncestors(layer, byId).some(parent => selected.has(parent.id)));
+  return roots.length >= 2 && roots.every(layer => !layer.locked && layer.parentId === roots[0].parentId &&
+    !frameAncestors(layer, byId).some(parent => parent.locked)) ? roots : [];
 }
 
 export function orderedLayers(layers: Layer[], frontFirst = false) {

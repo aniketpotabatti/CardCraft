@@ -1,10 +1,22 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { loadEnv, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { unsplashMiddleware } from "./unsplash-server.ts";
 
-export default defineConfig({
+function stockPhotos(accessKey?: string): Plugin {
+  const middleware = unsplashMiddleware(accessKey);
+  return {
+    name: "cardcraft-stock-photos",
+    configureServer(server) { server.middlewares.use(middleware); },
+    configurePreviewServer(server) { server.middlewares.use(middleware); },
+  };
+}
+
+export default defineConfig(({ mode }) => ({
   plugins: [
+    stockPhotos(loadEnv(mode, process.cwd(), "UNSPLASH_").UNSPLASH_ACCESS_KEY),
     react(),
     tailwindcss(),
     VitePWA({
@@ -34,6 +46,6 @@ export default defineConfig({
   ],
   test: {
     environment: "node",
-    include: ["src/tests/**/*.test.ts"],
+    include: ["src/tests/**/*.test.ts", "unsplash-server.test.ts"],
   },
-});
+}));

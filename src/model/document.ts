@@ -109,6 +109,13 @@ export function applyConstraintsToLayers(slide: Slide, newWidth: number, newHeig
 function defaultTextsForLayout(slide: Slide, layoutId: LayoutId): TextLayer[] {
   const slots = textSlots({ ...slide, layoutId });
   return slots.map((slot) => {
+    const customSamples: Record<string, string> = {
+      "text-caption-left": "Before",
+      "text-caption-right": "After",
+      "text-step-1": "01   Start with a clear goal",
+      "text-step-2": "02   Show the process",
+      "text-step-3": "03   Share the result",
+    };
     const sample =
       slot.role === "counter"
         ? "1 / 1"
@@ -120,14 +127,15 @@ function defaultTextsForLayout(slide: Slide, layoutId: LayoutId): TextLayer[] {
               ? "Design is the silent ambassador of your brand."
               : "A title worth posting";
     return createTextLayer({
-      text: sample,
+      text: customSamples[slot.id] ?? sample,
       x: slot.x,
       y: slot.y,
       width: slot.width,
-      fontSize: slot.role === "counter" ? 28 : slot.role === "body" || slot.role === "caption" ? 36 : 72,
+      fontSize: Math.max(1, Math.min(slot.width / 9, slot.role === "counter" ? 28 : slot.role === "body" || slot.role === "caption" ? 36 : 72)),
       fontWeight: slot.role === "title" || layoutId === "quote" ? 600 : 400,
       align: layoutId === "quote" || layoutId === "carousel-cover" ? "center" : "left",
       role: slot.role,
+      slotId: slot.id,
       fontFamily: slot.role === "title" || layoutId === "quote" ? "Playfair Display" : "Inter",
     });
   });
@@ -168,9 +176,9 @@ export function applyLayout(slide: Slide, layoutId: LayoutId): Slide {
   const next: Slide = { ...slide, layoutId };
   const imgSlots = imageSlots(next);
   const txtSlots = textSlots(next);
-  const images = slide.layers.filter(isImageLayer);
-  const texts = slide.layers.filter(isTextLayer);
-  const others = slide.layers.filter((layer) => !isImageLayer(layer) && !isTextLayer(layer));
+  const canPlace = (layer: Layer) => !layer.parentId && !layer.locked && !layer.groupId && layer.visible !== false;
+  const images = slide.layers.filter(isImageLayer).filter(canPlace);
+  const texts = slide.layers.filter(isTextLayer).filter(canPlace);
 
   const placedImages: ImageLayer[] = imgSlots.flatMap((slot, index) => {
     const existing = images[index];
@@ -184,6 +192,7 @@ export function applyLayout(slide: Slide, layoutId: LayoutId): Slide {
         width: slot.width,
         height: slot.height,
         rotation: 0,
+        ...(layoutId === "full-bleed-hero" ? { cornerRadius: 0 } : {}),
       },
     ];
   });
@@ -195,50 +204,59 @@ export function applyLayout(slide: Slide, layoutId: LayoutId): Slide {
 
   const usedTextIds = new Set<string>();
   const defaults = defaultTextsForLayout(next, layoutId);
-  const placedTexts: TextLayer[] = txtSlots.map((slot) => {
+  const placedTexts: TextLayer[] = txtSlots.map((slot, index) => {
     // 1. Prefer matching role
     // 2. Otherwise prefer title/body/caption in rank order of slots
     // 3. Fallback to any unused existing user text to prevent discarding edits
     const existing =
+      texts.find((layer) => layer.slotId === slot.id && !usedTextIds.has(layer.id)) ??
       texts.find((layer) => layer.role === slot.role && !usedTextIds.has(layer.id)) ??
       texts.find((layer) => !usedTextIds.has(layer.id));
     if (existing) {
       usedTextIds.add(existing.id);
-      const defaultForRole = defaults.find((layer) => layer.role === slot.role) ?? defaults[0];
       return {
         ...existing,
         x: slot.x,
         y: slot.y,
         width: slot.width,
         role: slot.role,
-        fontSize: existing.fontSize ?? defaultForRole?.fontSize,
+        slotId: slot.id,
         rotation: 0,
       };
     }
-    return defaults.find((layer) => layer.role === slot.role) ?? defaults[0];
+    return defaults[index];
   });
 
   // Keep leftover user texts on the slide rather than silently deleting them
-  const leftoverTexts = texts.filter((layer) => !usedTextIds.has(layer.id));
+  const leftoverTexts = texts.filter((layer) => !usedTextIds.has(layer.id)).map(layer => ({ ...layer, slotId: null }));
 
-  next.layers = [...placedImages, ...leftoverImages, ...placedTexts, ...leftoverTexts, ...others].filter(
-    (layer) => !(isImageLayer(layer) && !layer.assetId && layer.slotId),
-  );
+  const replacements = new Map([...placedImages, ...leftoverImages, ...placedTexts, ...leftoverTexts].map(layer => [layer.id, layer]));
+  const existingIds = new Set(slide.layers.map(layer => layer.id));
+  const hero = layoutId === "full-bleed-hero" ? placedImages[0] : undefined;
+  next.layers = [
+    ...(hero ? [hero] : []),
+    ...slide.layers.filter(layer => layer.id !== hero?.id).map(layer => replacements.get(layer.id) ?? layer),
+    ...placedTexts.filter(layer => !existingIds.has(layer.id)),
+  ].filter(layer => !(isImageLayer(layer) && !layer.assetId && layer.slotId));
 
   return next;
 }
 
 export function reflowSlots(slide: Slide): Slide {
   const imgSlots = imageSlots(slide);
+  const txtSlots = textSlots(slide);
   const layers: Layer[] = slide.layers.map((layer) => {
+    if (layer.parentId || layer.locked || layer.groupId || layer.visible === false) return layer;
     if (isImageLayer(layer) && layer.slotId) {
       const slot = imgSlots.find((item) => item.id === layer.slotId);
       if (slot) {
         return { ...layer, x: slot.x, y: slot.y, width: slot.width, height: slot.height };
       }
     }
-    if (isTextLayer(layer) && layer.role) {
-      const slot = textSlots(slide).find((item) => item.role === layer.role);
+    if (isTextLayer(layer) && layer.slotId !== null) {
+      const slot = layer.slotId
+        ? txtSlots.find((item) => item.id === layer.slotId)
+        : txtSlots.find((item) => item.role === layer.role);
       if (slot) {
         return { ...layer, x: slot.x, y: slot.y, width: slot.width };
       }

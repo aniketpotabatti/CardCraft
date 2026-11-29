@@ -6,6 +6,7 @@ import { nanoid } from "nanoid";
 import { LockKeyhole, Radio, UnlockKeyhole, X } from "lucide-react";
 import { Button, Input, Modal } from "../app/ui";
 import { loadAsset, projectAssetIds, saveAsset, saveBrandKits } from "../lib/idb";
+import { assetSource } from "../lib/asset-source";
 import { useEditorStore } from "../model/store";
 import type { Project } from "../model/types";
 import { readStoredValue, writeStoredValue } from "../lib/safe-storage";
@@ -294,7 +295,9 @@ async function importSharedAssets(root: Y.Map<unknown>, imported: Set<string>) {
     imported.add(id);
     const bytes = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
     const blob = new Blob([bytes], { type: typeof type === "string" ? type : "application/octet-stream" });
+    const source = await assetSource(blob).catch(() => undefined);
+    if (!source) return;
     await saveAsset(id, blob);
-    useEditorStore.getState().registerAsset(id, { url: URL.createObjectURL(blob) });
+    useEditorStore.getState().registerAsset(id, source);
   }));
 }

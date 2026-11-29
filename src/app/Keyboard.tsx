@@ -28,6 +28,18 @@ export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() =>
         if (id) { event.preventDefault(); state.selectLayer(id); }
       }
       if (useEditorStore.getState().activeTool === "comments") return;
+      if (!typing && !target?.closest('[role="menu"]')) {
+        const group = matchesShortcut(event, "group");
+        const ungroup = matchesShortcut(event, "ungroup");
+        if (group || ungroup) {
+          const state = useEditorStore.getState();
+          if (state.selectedLayerIds.length) {
+            event.preventDefault();
+            (group ? state.groupLayers : state.ungroupLayers)(state.selectedLayerIds);
+          }
+          return;
+        }
+      }
       if (!typing && matchesShortcut(event, "undo")) {
         event.preventDefault();
         useEditorStore.temporal.getState().undo();

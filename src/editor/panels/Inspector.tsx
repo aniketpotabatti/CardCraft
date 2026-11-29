@@ -8,7 +8,7 @@ import { beginSliderDrag, applySliderChange } from "../../model/slider-history";
 import { effectsFor } from "../../model/effects";
 import { EffectControls } from "./EffectControls";
 import { pageName, layerName } from "../../model/names";
-import { frameAncestors } from "../../model/frames";
+import { frameAncestors, groupableLayers, isGroup } from "../../model/frames";
 import { primitives, isInk } from "../../model/drawing";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -661,6 +661,7 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
         </div>
         {layer && (
           <div className="flex items-center gap-1">
+            {isGroup(layer) && <Button variant="ghost" className="h-7 px-1.5 text-[10px]" disabled={layer.locked} onClick={() => ungroupLayers([layer.id])}>Ungroup</Button>}
             <button
               type="button"
               onClick={() => copyLayerStyle(layer)}
@@ -916,6 +917,14 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
               />
               {slide.watermark.enabled && (
                 <>
+                  <Field label="Brand name">
+                    <Input value={slide.watermark.brandName ?? ""} placeholder="Your brand" maxLength={72}
+                      onChange={event => updateWatermark({ brandName: event.target.value })} />
+                  </Field>
+                  <Field label="Social handle">
+                    <Input value={slide.watermark.socialHandle ?? ""} placeholder="@yourhandle" maxLength={72}
+                      onChange={event => updateWatermark({ socialHandle: event.target.value })} />
+                  </Field>
                   <div className="grid grid-cols-2 gap-2">
                     <Field label="Position">
                       <SelectBox
@@ -1057,14 +1066,14 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
 
               {/* Group / Ungroup */}
               <div className="grid grid-cols-2 gap-1.5 pt-1">
-                <Button variant="default" className="justify-center h-8 text-xs" onClick={() => groupLayers(layers.map((item) => item.id))}>
+                <Button variant="default" className="justify-center h-8 text-xs" disabled={!groupableLayers(slide.layers, layers.map(item => item.id)).length} onClick={() => groupLayers(layers.map((item) => item.id))}>
                   Group selection
                 </Button>
                 <Button
                   variant="default"
                   className="justify-center h-8 text-xs"
                   onClick={() => ungroupLayers(layers.map((item) => item.id))}
-                  disabled={!layers.some((item) => item.groupId)}
+                  disabled={!layers.some((item) => isGroup(item) || item.groupId)}
                 >
                   Ungroup
                 </Button>
@@ -1388,7 +1397,7 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
               {section(
                 "Shape",
                 <div className="grid gap-2">
-                  {layer.isFrame ? <span>Frame</span> : isInk(layer.shape) ? <span className="capitalize">{layer.shape} path</span> : <Field label="Shape Type">
+                  {layer.isFrame ? <span>{layer.isGroup ? "Group" : "Frame"}</span> : isInk(layer.shape) ? <span className="capitalize">{layer.shape} path</span> : <Field label="Shape Type">
                     <SelectBox value={layer.shape} onChange={shape => patchLayer({ shape: shape as typeof layer.shape })}
                       options={primitives.map(id => ({ id, label: id === "rect" ? "Rectangle" : id[0].toUpperCase() + id.slice(1) }))} />
                   </Field>}

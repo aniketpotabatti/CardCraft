@@ -18,6 +18,8 @@ const SHORTCUTS: Shortcut[] = [
   { id: "delete", label: "Delete selected layers" },
   { id: "addText", label: "Add a text layer" },
   { id: "guides", label: "Toggle safe-area guides" },
+  { id: "group", label: "Group layers" },
+  { id: "ungroup", label: "Ungroup layers" },
   { id: "help", label: "Show/hide this shortcuts overlay" },
 ];
 

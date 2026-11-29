@@ -18,17 +18,18 @@ interface SlidePreviewProps {
 function textLines(layer: TextLayer, slideWidth: number) {
   const text = layer.uppercase ? layer.text.toUpperCase() : layer.text;
   const maxChars = Math.max(8, Math.floor((layer.width / slideWidth * 320) / Math.max(4, layer.fontSize / slideWidth * 320 * 0.56)));
-  const words = text.split(/\s+/);
   const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (line && candidate.length > maxChars && lines.length < 7) {
-      lines.push(line);
-      line = word;
-    } else line = candidate;
+  for (const paragraph of text.split(/\r?\n/)) {
+    let line = "";
+    for (const word of paragraph.trim().split(/\s+/)) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (line && candidate.length > maxChars) {
+        lines.push(line);
+        line = word;
+      } else line = candidate;
+    }
+    lines.push(line);
   }
-  if (line) lines.push(line);
   return lines.slice(0, 8);
 }
 
@@ -44,7 +45,11 @@ function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; as
     const paintShape = (color: string, opacity: number, key: string) => layer.shape === "ellipse"
       ? <ellipse key={key} cx={layer.x + layer.width / 2} cy={layer.y + layer.height / 2} rx={layer.width / 2} ry={layer.height / 2} fill={color} fillOpacity={opacity} opacity={layer.opacity ?? 1} />
       : <rect key={key} x={layer.x} y={layer.y} width={layer.width} height={layer.height} rx={layer.cornerRadius} fill={color} fillOpacity={opacity} opacity={layer.opacity ?? 1} />;
-    return <g transform={transform}>
+    const center = layer.shape === "ellipse";
+    const pivotX = center ? layer.x + layer.width / 2 : layer.x;
+    const pivotY = center ? layer.y + layer.height / 2 : layer.y;
+    const primitiveTransform = [layer.rotation ? `rotate(${layer.rotation} ${pivotX} ${pivotY})` : undefined, transform].filter(Boolean).join(" ");
+    return <g transform={primitiveTransform || undefined}>
       {shadowDefinition}
       {(layer.additionalFills ?? []).filter((paint) => paint.visible).map((paint) => paintShape(paint.color, paint.opacity, paint.id))}
       {layer.shape === "ellipse" ? (

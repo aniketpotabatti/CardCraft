@@ -4,21 +4,27 @@ import { Check, Clock3, Heart, ImagePlus, Plus, Search, Sparkles, Star, Trash2, 
 import { ingestImage } from "../../lib/image-ingest";
 import { captureAssets, deleteReusableComponent, loadAsset, loadReusableComponents, saveAsset, saveReusableComponent, type ReusableComponent } from "../../lib/idb";
 import { downloadBlob, slugify } from "../../lib/download";
+import { relativeLuminance } from "../../lib/luminance";
+import { assetSource } from "../../lib/asset-source";
 import { LAYOUTS } from "../../model/presets";
 import { imageSlots } from "../../model/layouts";
 import { STARTER_TEMPLATES, type StarterTemplate, type TemplateCategory } from "../../model/templates";
+import { TEXT_PRESETS, textPresetLayers } from "../../model/text-presets";
+import { MAX_PROJECT_PAGES } from "../../model/validation";
 import type { Layer, Slide } from "../../model/types";
 import { activeLayers, activeSlide, useEditorStore } from "../../model/store";
 import { applyLayout, createSlide } from "../../model/document";
-import { Button, Input, NativeSelect, SelectBox } from "../../app/ui";
+import { Button, Input, Modal, NativeSelect, SelectBox } from "../../app/ui";
 import { StylesPanel } from "./WorkspacePanel";
 import { SlidePreview } from "./SlidePreview";
+import { StockCredit, StockPhotos } from "./StockPhotos";
 import { useShallow } from "zustand/react/shallow";
 import { readStoredJson, writeStoredValue } from "../../lib/safe-storage";
 
-export type LibraryTab = "templates" | "layouts" | "components" | "styles" | "media";
+export type LibraryTab = "templates" | "layouts" | "text" | "components" | "styles" | "media";
 type TemplateView = "all" | "favorites" | "recent";
-type SavedTemplate = Omit<StarterTemplate, "create"> & { slide: Slide };
+type SavedTemplate = Omit<StarterTemplate, "createPages"> & { slide: Slide };
+type TemplatePreview = { template: Omit<StarterTemplate, "createPages">; pages: Slide[] };
 
 function readIds(key: string) {
   const value = readStoredJson<unknown>(key, []);
@@ -28,6 +34,12 @@ function readIds(key: string) {
 function readSavedTemplates(): SavedTemplate[] {
   const value = readStoredJson<unknown>("cardcraft:template-library", []);
   return Array.isArray(value) ? value.filter((item): item is SavedTemplate => item && typeof item.id === "string" && item.slide && Array.isArray(item.slide.layers)) : [];
+}
+
+function isLightBackground(color: string) {
+  const hex = color.match(/^#([\da-f]{6})$/i)?.[1];
+  if (!hex) return false;
+  return relativeLuminance(...([0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16)) as [number, number, number])) > 0.18;
 }
 
 function blobToDataUrl(blob: Blob) {
@@ -52,6 +64,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   const activeTab = controlledTab ?? localTab;
   const setActiveTab = (tab: LibraryTab) => { if (!controlledTab) setLocalTab(tab); onTabChange?.(tab); };
   const [layoutQuery, setLayoutQuery] = useState("");
+  const [textQuery, setTextQuery] = useState("");
   const [styleQuery, setStyleQuery] = useState("");
   const scrollArea = useRef<HTMLDivElement>(null);
   const positions = useRef<Partial<Record<LibraryTab, number>>>({});
@@ -61,12 +74,18 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   const [templateCategory, setTemplateCategory] = useState<string>("all");
   const [templateView, setTemplateView] = useState<TemplateView>("all");
   const [templateQuery, setTemplateQuery] = useState("");
+  const [templateFormat, setTemplateFormat] = useState<"all" | "single" | "set">("all");
+  const [preview, setPreview] = useState<TemplatePreview>();
+  const [previewIndex, setPreviewIndex] = useState(0);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
   const [customTemplates, setCustomTemplates] = useState<SavedTemplate[]>(readSavedTemplates);
   const [components, setComponents] = useState<ReusableComponent[]>([]);
   const [componentQuery, setComponentQuery] = useState("");
   const [componentError, setComponentError] = useState("");
   const [componentBusy, setComponentBusy] = useState(false);
   const [mediaQuery, setMediaQuery] = useState("");
+  const [mediaSource, setMediaSource] = useState<"uploads" | "stock">("uploads");
+  const [stockQuery, setStockQuery] = useState("");
   const [mediaFolder, setMediaFolder] = useState("__all__");
   const [folderDraft, setFolderDraft] = useState("");
   const [customFolders, setCustomFolders] = useState<string[]>(() => readIds("cardcraft:media-folders"));
@@ -80,13 +99,14 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   const inputRef = useRef<HTMLInputElement>(null);
   const templatePackInputRef = useRef<HTMLInputElement>(null);
   const componentPackInputRef = useRef<HTMLInputElement>(null);
-  const templateSlides = useMemo(() => STARTER_TEMPLATES.map((template) => ({ template, slide: template.create() })), []);
-  const customTemplateSlides = useMemo(() => customTemplates.map((template) => ({ template: { ...template, create: () => structuredClone(template.slide) }, slide: template.slide })), [customTemplates]);
+  const templateSlides = useMemo(() => STARTER_TEMPLATES.map((template) => ({ template, pages: template.createPages() })), []);
+  const customTemplateSlides = useMemo(() => customTemplates.map((template) => ({ template, pages: [template.slide] })), [customTemplates]);
   const allTemplateSlides = [...templateSlides, ...customTemplateSlides];
   const layoutPreviewBase = useMemo(() => createSlide("ig-square"), []);
 
   const assets = useEditorStore((s) => s.assets);
   const project = useEditorStore((s) => s.project);
+  const remainingPages = MAX_PROJECT_PAGES - project.slides.length;
   const slide = useEditorStore((s) => activeSlide(s));
   const selectedLayers = useEditorStore(useShallow(activeLayers));
   const layoutId = slide?.layoutId;
@@ -158,8 +178,9 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
     }
   };
 
-  const filteredTemplates = allTemplateSlides.filter(({ template: tmpl }) =>
+  const filteredTemplates = allTemplateSlides.filter(({ template: tmpl, pages }) =>
     (templateCategory === "all" || tmpl.category.toLowerCase() === templateCategory.toLowerCase()) &&
+    (templateFormat === "all" || (templateFormat === "single" ? pages.length === 1 : pages.length > 1)) &&
     (templateView === "all" || (templateView === "favorites" ? favoriteIds.includes(tmpl.id) : recentIds.includes(tmpl.id))) &&
     `${tmpl.title} ${tmpl.category} ${tmpl.description}`.toLowerCase().includes(templateQuery.trim().toLowerCase())
   );
@@ -172,13 +193,14 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
     });
   };
 
-  const applyTemplate = (id: string) => {
+  const applyTemplate = (id: string, pageIndex?: number) => {
     const next = [id, ...recentIds.filter((entry) => entry !== id)].slice(0, 12);
     setRecentIds(next);
     writeStoredValue("cardcraft:recent-templates", JSON.stringify(next));
     const custom = customTemplates.find((template) => template.id === id);
     if (custom) loadSlideTemplate(custom.slide);
-    else loadTemplate(id);
+    else loadTemplate(id, pageIndex);
+    setPreview(undefined);
   };
 
   const saveCurrentAsTemplate = () => {
@@ -233,7 +255,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
       for (const [sourceId, blob] of Object.entries(component.assets)) {
         const id = nanoid();
         await saveAsset(id, blob);
-        registerAsset(id, { url: URL.createObjectURL(blob), name: component.name });
+        registerAsset(id, { name: component.name, ...await assetSource(blob) });
         assetIds.set(sourceId, id);
       }
       const layers = component.layers.map((layer) => layer.type === "image"
@@ -292,7 +314,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
           const id = nanoid();
           const blob = dataUrlToBlob(dataUrl);
           await saveAsset(id, blob);
-          registerAsset(id, { url: URL.createObjectURL(blob), name: source.name });
+          registerAsset(id, { name: source.name, ...await assetSource(blob) });
           assetIds.set(sourceId, id);
           componentAssets[id] = blob;
         }
@@ -350,7 +372,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
         const id = nanoid();
         const blob = dataUrlToBlob(packedAsset.data);
         await saveAsset(id, blob);
-        registerAsset(id, { url: URL.createObjectURL(blob), name: packedAsset.name ?? "Template image" });
+        registerAsset(id, { name: packedAsset.name ?? "Template image", ...await assetSource(blob) });
         assetIds.set(oldId, id);
       }
       const imported = pack.templates.filter((template) => template && typeof template.title === "string" && template.slide && Array.isArray(template.slide.layers)).map((template) => {
@@ -401,9 +423,12 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   };
 
   const activeSearch = {
-    templates: [templateQuery, setTemplateQuery], layouts: [layoutQuery, setLayoutQuery],
-    components: [componentQuery, setComponentQuery], styles: [styleQuery, setStyleQuery], media: [mediaQuery, setMediaQuery],
+    templates: [templateQuery, setTemplateQuery], layouts: [layoutQuery, setLayoutQuery], text: [textQuery, setTextQuery],
+    components: [componentQuery, setComponentQuery], styles: [styleQuery, setStyleQuery],
+    media: mediaSource === "stock" ? [stockQuery, setStockQuery] as const : [mediaQuery, setMediaQuery] as const,
   } as const;
+  const visibleTextPresets = TEXT_PRESETS.filter(preset =>
+    `${preset.name} ${preset.lines.map(line => line.fontFamily).join(" ")}`.toLowerCase().includes(textQuery.trim().toLowerCase()));
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-surface)]" onKeyDown={event => {
       const [query, setQuery] = activeSearch[activeTab];
@@ -414,7 +439,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
       }
     }}>
       <nav aria-label="Asset categories" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border-base)] p-2">
-        {(["templates", "layouts", "components", "styles", "media"] as const).map(tab =>
+        {(["templates", "layouts", "text", "components", "styles", "media"] as const).map(tab =>
           <button type="button" key={tab} aria-pressed={tab === activeTab} onClick={() => setActiveTab(tab)}
             className="rounded px-2 py-1 text-xs capitalize text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] aria-pressed:bg-sky-500/12 aria-pressed:text-sky-500">
             {tab[0].toUpperCase() + tab.slice(1)}
@@ -466,21 +491,26 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                 />
               </div>
             </div>
+            <NativeSelect aria-label="Filter templates by page count" value={templateFormat} onChange={event => setTemplateFormat(event.target.value as typeof templateFormat)}>
+              <option value="all">Any page count</option>
+              <option value="single">Single page</option>
+              <option value="set">Multi-page sets</option>
+            </NativeSelect>
 
             <div className="grid gap-3 pt-1">
-              {filteredTemplates.map(({ template: tmpl, slide: templateSlide }) => (
+              {filteredTemplates.map(({ template: tmpl, pages }) => (
                 <article key={tmpl.id} draggable onDragStart={(event) => { event.dataTransfer.setData("text/template-id", tmpl.id); event.dataTransfer.effectAllowed = "copy"; }} className="group overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)] shadow-sm transition hover:border-sky-500/50 hover:shadow-md">
                   <SlidePreview
-                    slide={templateSlide}
+                    slide={pages[0]}
                     className="mx-auto w-full max-h-[280px] border-b border-[var(--border-base)]"
-                    style={{ aspectRatio: `${templateSlide.width} / ${templateSlide.height}` }}
+                    style={{ aspectRatio: `${pages[0].width} / ${pages[0].height}` }}
                   />
                   <div className="grid gap-2 p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h3 className="text-xs font-semibold leading-snug text-[var(--text-main)]">{tmpl.title}</h3>
                         <span className="mt-1 inline-flex rounded-full bg-sky-500/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                          {tmpl.category}
+                          {tmpl.category} · {pages.length} {pages.length === 1 ? "page" : "pages"}
                         </span>
                       </div>
                       <button type="button" title={favoriteIds.includes(tmpl.id) ? "Remove from saved" : "Save template"} aria-label={favoriteIds.includes(tmpl.id) ? "Remove from saved templates" : "Save template"} onClick={() => toggleFavorite(tmpl.id)} className="rounded-md p-1 text-amber-500 transition hover:bg-amber-500/10">
@@ -488,7 +518,11 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                       </button>
                     </div>
                     <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">{tmpl.description}</p>
-                    <Button variant="accent" className="w-full justify-center" onClick={() => applyTemplate(tmpl.id)}>Use template</Button>
+                    <Button variant="accent" className="w-full justify-center" onClick={event => {
+                      previewTrigger.current = event.currentTarget;
+                      setPreviewIndex(0);
+                      setPreview({ template: tmpl, pages });
+                    }}>Preview template</Button>
                   </div>
                 </article>
               ))}
@@ -496,15 +530,41 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
             </div>
           </div>
         )}
+        <Modal open={Boolean(preview)} title={preview?.template.title ?? "Template preview"}
+          onOpenChange={open => { if (!open) setPreview(undefined); }}
+          onCloseAutoFocus={event => {
+            if (!previewTrigger.current?.isConnected) return;
+            event.preventDefault();
+            previewTrigger.current.focus({ preventScroll: true });
+          }}>
+          {preview && <div className="grid gap-3">
+            <SlidePreview slide={preview.pages[previewIndex]} className="h-[min(46vh,420px)] w-full rounded-lg" />
+            {preview.pages.length > 1 && <div className="grid grid-cols-5 gap-1.5" aria-label="Template pages">
+              {preview.pages.map((page, index) => <button key={page.id} type="button" aria-label={page.name ?? `Page ${index + 1}`}
+                aria-pressed={index === previewIndex} onClick={() => setPreviewIndex(index)}
+                className="overflow-hidden rounded-md border border-[var(--border-base)] aria-pressed:border-sky-500 aria-pressed:ring-1 aria-pressed:ring-sky-500">
+                <SlidePreview slide={page} className="aspect-[4/5]" />
+              </button>)}
+            </div>}
+            {remainingPages < preview.pages.length && <p className="text-xs text-[var(--text-muted)]">
+              This project has room for {Math.max(0, remainingPages)} more {remainingPages === 1 ? "page" : "pages"}.
+            </p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button onClick={() => setPreview(undefined)}>Cancel</Button>
+              <Button disabled={remainingPages < 1} variant={preview.pages.length === 1 ? "accent" : "default"} onClick={() => applyTemplate(preview.template.id, previewIndex)}>Add this page</Button>
+              {preview.pages.length > 1 && <Button disabled={remainingPages < preview.pages.length} variant="accent" onClick={() => applyTemplate(preview.template.id)}>Add all {preview.pages.length} pages</Button>}
+            </div>
+          </div>}
+        </Modal>
 
         {/* LAYOUTS TAB */}
         {activeTab === "layouts" && (
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Available Layouts
+                Available layouts
               </span>
-              <span className="text-[11px] text-[var(--text-muted)]">{LAYOUTS.length} styles</span>
+              <span className="text-[11px] text-[var(--text-muted)]">{LAYOUTS.length} layouts</span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <Input value={layoutQuery} onChange={event => setLayoutQuery(event.target.value)} placeholder="Search layouts"
@@ -517,6 +577,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                   <button
                     key={layout.id}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() => setLayout(layout.id)}
                     className={`overflow-hidden rounded-lg border text-left transition ${
                       isSelected
@@ -538,6 +599,34 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
             </div>
           </div>
         )}
+        {activeTab === "text" && <div className="grid gap-3">
+          <Input value={textQuery} onChange={event => setTextQuery(event.target.value)} placeholder="Search text presets"
+            aria-label="Search text presets" data-workspace-search />
+          {visibleTextPresets.map(preset => (
+            <button key={preset.id} type="button" disabled={!slide} aria-label={`Insert ${preset.name}`}
+              onClick={() => {
+                if (!slide) return;
+                const background = slide.background.kind === "solid" ? slide.background.color : undefined;
+                const color = background && isLightBackground(background) ? "#171922" : "#F8F6F2";
+                placeLayers(textPresetLayers(preset, slide.width, slide.height, color));
+              }}
+              className="group overflow-hidden rounded-lg border border-[var(--border-base)] text-left hover:border-sky-500/60 focus-visible:outline-2 focus-visible:outline-sky-500 motion-safe:transition-colors">
+              <span aria-hidden="true" className="grid gap-1.5 bg-[#F6F1E8] px-3 py-4 text-[#2A2234]">
+                {preset.lines.map(line => <span key={line.text} className="block" style={{
+                  fontFamily: line.fontFamily,
+                  fontSize: Math.max(9, line.fontSize * 0.3),
+                  fontWeight: line.fontWeight,
+                  lineHeight: line.lineHeight ?? 1.12,
+                  letterSpacing: (line.letterSpacing ?? 0) * 0.3,
+                  fontStyle: line.italic ? "italic" : "normal",
+                }}>{line.text}</span>)}
+              </span>
+              <span className="block bg-[var(--bg-surface-elevated)] px-2.5 py-2 text-xs font-medium text-[var(--text-main)]">{preset.name}</span>
+            </button>
+          ))}
+          {!visibleTextPresets.length &&
+            <p className="text-xs text-[var(--text-muted)]">No text presets match this search.</p>}
+        </div>}
 
         {/* MEDIA TAB */}
         {activeTab === "components" && (
@@ -584,7 +673,15 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
           <StylesPanel query={styleQuery} />
         </>}
 
-        {activeTab === "media" && (
+        {activeTab === "media" && <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-[var(--bg-input)] p-1" aria-label="Media source">
+          {(["uploads", "stock"] as const).map(source => <button type="button" key={source} aria-pressed={mediaSource === source}
+            onClick={() => setMediaSource(source)}
+            className="rounded-md px-2 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-main)] aria-pressed:bg-[var(--bg-surface-elevated)] aria-pressed:text-[var(--text-main)]">
+            {source === "uploads" ? "Your media" : "Stock photos"}
+          </button>)}
+        </div>}
+        <StockPhotos active={activeTab === "media" && mediaSource === "stock"} query={stockQuery} onQueryChange={setStockQuery} />
+        {activeTab === "media" && mediaSource === "uploads" && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -660,8 +757,8 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
             ) : (
               visibleAssets.length === 0 ? <p className="py-5 text-center text-xs text-[var(--text-muted)]">No media matches that search.</p> : <div className="grid grid-cols-2 gap-2">
                 {visibleAssets.map(([id, asset]) => (
+                  <div key={id} className="min-w-0">
                   <div
-                    key={id}
                     className={`group relative aspect-square overflow-hidden rounded-md border bg-[var(--bg-surface-elevated)] ${selectedAssetIds.includes(id) ? "border-sky-500 ring-1 ring-sky-500/40" : "border-[var(--border-base)]"}`}
                   >
                     <button
@@ -701,6 +798,8 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                     >
                       <Trash2 className="size-3" />
                     </button>
+                  </div>
+                  {asset.unsplash && <div className="px-0.5 pt-1"><StockCredit photo={asset.unsplash} /></div>}
                   </div>
                 ))}
               </div>

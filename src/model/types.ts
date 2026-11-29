@@ -1,5 +1,5 @@
 import type { DrawingTool, Point } from "./drawing";
-export type FigmaTool = "move" | "frame" | DrawingTool | "text" | "comments";
+export type FigmaTool = "move" | "hand" | "frame" | DrawingTool | "text" | "comments";
 
 export type AspectId = "ig-square" | "ig-portrait" | "story" | "x-single" | "x-grid";
 
@@ -16,7 +16,13 @@ export type LayoutId =
   | "x-3up"
   | "x-4up"
   | "carousel-cover"
-  | "carousel-content";
+  | "carousel-content"
+  | "editorial-split"
+  | "full-bleed-hero"
+  | "feature-mosaic"
+  | "comparison"
+  | "three-step"
+  | "testimonial";
 
 export interface SolidBackground {
   kind: "solid";
@@ -163,6 +169,7 @@ export interface TextLayer extends LayerShadow {
   italic?: boolean;
   uppercase?: boolean;
   role?: TextRole;
+  slotId?: string | null;
   visible?: boolean;
   locked?: boolean;
   groupId?: string;
@@ -243,6 +250,7 @@ export interface ShapeLayer extends LayerShadow {
   groupId?: string;
   prototypeTargetSlideId?: string;
   isFrame?: boolean;
+  isGroup?: boolean;
   clipContent?: boolean;
   layoutGuides?: LayoutGuide[];
   autoLayout?: SlideAutoLayout;
@@ -251,6 +259,8 @@ export interface ShapeLayer extends LayerShadow {
 export type Layer = TextLayer | ImageLayer | ShapeLayer;
 
 export interface WatermarkSettings {
+  brandName?: string;
+  socialHandle?: string;
   enabled: boolean;
   position: WatermarkPosition;
   size: number;

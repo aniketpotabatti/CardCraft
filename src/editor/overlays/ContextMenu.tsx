@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Image, ImageOff, MoveDown, MoveUp, Trash2 } from "lucide-react";
+import { Copy, Group, Image, ImageOff, MoveDown, MoveUp, Trash2, Ungroup } from "lucide-react";
 
 export interface CanvasMenuAction {
   label: string;
-  icon: "copy" | "front" | "back" | "delete" | "image" | "remove-background";
+  icon: "copy" | "front" | "back" | "delete" | "image" | "remove-background" | "group" | "ungroup";
   onSelect: () => void;
   danger?: boolean;
 }
@@ -48,7 +48,7 @@ export function ContextMenu({
     };
   }, [onClose]);
 
-  const icons = { copy: Copy, front: MoveUp, back: MoveDown, delete: Trash2, image: Image, "remove-background": ImageOff };
+  const icons = { copy: Copy, front: MoveUp, back: MoveDown, delete: Trash2, image: Image, "remove-background": ImageOff, group: Group, ungroup: Ungroup };
   return createPortal((
     <div
       ref={ref}

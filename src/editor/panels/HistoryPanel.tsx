@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import { Clock3, GitCompareArrows, RotateCcw, Trash2 } from "lucide-react";
 import { Button, Input, Modal } from "../../app/ui";
 import { captureProjectAssets, deleteSnapshot, loadSnapshots, saveProject, saveSnapshot, type NamedSnapshot } from "../../lib/idb";
+import { assetSource } from "../../lib/asset-source";
 import { useEditorStore } from "../../model/store";
 import type { Project } from "../../model/types";
 import { SlidePreview } from "./SlidePreview";
@@ -62,7 +63,7 @@ export function HistoryPanel({ open, onOpenChange }: { open: boolean; onOpenChan
                   try {
                     await saveProject(snapshot.project, project, snapshot.assets);
                     for (const [id, blob] of Object.entries(snapshot.assets ?? {})) {
-                      registerAsset(id, { url: URL.createObjectURL(blob) });
+                      registerAsset(id, await assetSource(blob));
                     }
                     replaceProject(structuredClone(snapshot.project));
                     onOpenChange(false);

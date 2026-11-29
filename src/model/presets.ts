@@ -94,6 +94,12 @@ export const DEFAULT_WATERMARK: WatermarkSettings = {
 };
 
 export const LAYOUTS: { id: LayoutId; label: string; hint: string }[] = [
+  { id: "editorial-split", label: "Editorial split", hint: "Photo beside a story" },
+  { id: "full-bleed-hero", label: "Full-bleed hero", hint: "Edge-to-edge photo and headline" },
+  { id: "feature-mosaic", label: "Feature mosaic", hint: "Wide photo above two details" },
+  { id: "comparison", label: "Side-by-side comparison", hint: "Two photos with paired captions" },
+  { id: "three-step", label: "Three-step sequence", hint: "Title and three stacked steps" },
+  { id: "testimonial", label: "Testimonial", hint: "Portrait, quote, and attribution" },
   { id: "quote", label: "Quote", hint: "Text only" },
   { id: "image-caption", label: "Image + caption", hint: "1 photo, 1 caption" },
   { id: "x-2up", label: "2-up", hint: "X pair" },

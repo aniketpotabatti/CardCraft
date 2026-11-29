@@ -1,11 +1,14 @@
 import { isInk, type Ink } from "../model/drawing";
 import type { StrokeStyle } from "../editor/canvas/DrawingSurface";
-import { ChevronLeft, ChevronRight, ClipboardCheck, FileStack, FolderOpen, History, LayoutGrid, Maximize2, MessageCircle, Minimize2, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Trash2, Undo2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Trash2, Undo2 } from "lucide-react";
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { pageName } from "../model/names";
+import { SlidePreview } from "../editor/panels/SlidePreview";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { ShareMenu } from "../editor/panels/ShareMenu";
 import { Inspector, PrototypeInspector } from "../editor/panels/Inspector";
-import { Library, type LibraryTab } from "../editor/panels/Library";
+import type { LibraryTab } from "../editor/panels/Library";
 import { FigmaLeftSidebar } from "../editor/panels/WorkspacePanel";
 import { FigmaToolbar } from "./FigmaToolbar";
 import { ZoomControl } from "./ZoomControl";
@@ -13,6 +16,7 @@ import { ReviewPanel } from "../editor/panels/ReviewPanel";
 import { ingestImage, ingestVideo } from "../lib/image-ingest";
 import { downloadBlob, slugify } from "../lib/download";
 import { captureProjectAssets, deleteStoredProject, loadAsset, loadProjects, projectAssetIds, saveProject, saveSnapshot } from "../lib/idb";
+import { assetSource } from "../lib/asset-source";
 import { createProject } from "../model/document";
 import type { Project } from "../model/types";
 import { activeSlide, useEditorStore } from "../model/store";
@@ -29,6 +33,7 @@ import { readStoredValue, writeStoredValue } from "../lib/safe-storage";
 import { isProjectDocument } from "../model/validation";
 
 const AssistantPanel = lazy(() => import("../editor/panels/AssistantPanel").then(module => ({ default: module.AssistantPanel })));
+const Library = lazy(() => import("../editor/panels/Library").then(module => ({ default: module.Library })));
 const CollaborationPanel = lazy(() => import("../collab/CollaborationPanel").then((module) => ({ default: module.CollaborationPanel })));
 const StageCanvas = lazy(() => import("../editor/canvas/StageCanvas").then((module) => ({ default: module.StageCanvas })));
 type WorkspacePanelId = "file" | "assets" | "assistant";
@@ -153,6 +158,7 @@ export function AppShell() {
   const [collaborationOpen, setCollaborationOpen] = useState(() => new URLSearchParams(location.search).has("room"));
   const [activeLeftPanel, setActiveLeftPanel] = useState<WorkspacePanelId>("file");
   const [assetTab, setAssetTab] = useState<LibraryTab>("templates");
+  const [assetsMounted, setAssetsMounted] = useState(false);
   const [assistantMounted, setAssistantMounted] = useState(false);
   const [assistantFloating, setAssistantFloating] = useState(false);
   const [assistantMount, setAssistantMount] = useState<HTMLDivElement | null>(null);
@@ -235,6 +241,7 @@ export function AppShell() {
   const openWorkspacePanel = (panel: WorkspacePanelId) => {
     if (panel === "assistant") setAssistantMounted(true);
     else lastFilePanel.current = panel;
+    if (panel === "assets") setAssetsMounted(true);
     if (panel === "assistant" && assistantFloating) {
       setFocusMode(false);
       document.querySelector<HTMLElement>('[aria-label="Gemini Assistant"]')?.focus();
@@ -309,8 +316,13 @@ export function AppShell() {
           if (tool) { event.preventDefault(); setActiveTool(tool); setBoardMode(false); return; }
         }
       }
-      if (!useEditorStore.getState().cleanView && !target?.closest('input,textarea,select,[contenteditable="true"]') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (!useEditorStore.getState().cleanView && !target?.closest('input,textarea,select,[contenteditable="true"],[role="menu"]') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         const key = event.key.toLowerCase();
+        if (key === "h") {
+          event.preventDefault();
+          setActiveTool("hand");
+          return;
+        }
         if (key === "c" || key === "f" || key === "a" || key === "v") {
           event.preventDefault();
           setBoardMode(false);
@@ -519,10 +531,9 @@ export function AppShell() {
           assets: await captureProjectAssets(project),
         });
       }
+      const importedAssets = await Promise.all(Object.entries(nextAssets).map(async ([id, blob]) => [id, await assetSource(blob)] as const));
       await saveProject(nextProject, project, nextAssets);
-      for (const [id, blob] of Object.entries(nextAssets)) {
-        registerAsset(id, { url: URL.createObjectURL(blob), name: id });
-      }
+      for (const [id, source] of importedAssets) registerAsset(id, { name: id, ...source });
       replaceProject(nextProject);
       setPendingImport(null);
     } catch (error) {
@@ -552,7 +563,7 @@ export function AppShell() {
       for (const id of projectAssetIds(savedProject)) {
         if (useEditorStore.getState().assets[id]) continue;
         const blob = await loadAsset(id);
-        if (blob) registerAsset(id, { url: URL.createObjectURL(blob) });
+        if (blob) registerAsset(id, await assetSource(blob));
       }
       await saveProject(savedProject);
       replaceProject(structuredClone(savedProject));
@@ -827,7 +838,9 @@ export function AppShell() {
                   <FigmaLeftSidebar active={leftPanelOpen && activeLeftPanel === "file"} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
                 </div>
                 <div data-workspace-panel="assets" hidden={activeLeftPanel !== "assets"} className="h-full">
-                  <Library tab={assetTab} onTabChange={setAssetTab} />
+                  {assetsMounted && <Suspense fallback={<p role="status" className="p-3 text-xs text-[var(--text-muted)]">Opening assets…</p>}>
+                    <Library tab={assetTab} onTabChange={setAssetTab} />
+                  </Suspense>}
                 </div>
                 <div ref={setAssistantMount} hidden={activeLeftPanel !== "assistant"} className="h-full" />
               </div>
@@ -856,7 +869,7 @@ export function AppShell() {
               {preview && mockupKind !== "canvas" ? (
                 <MockupPreview kind={mockupKind} />
               ) : boardMode && !preview ? (
-                <BoardView zoom={zoom} onOpenPage={() => setBoardMode(false)} />
+                <BoardView zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
               ) : (
                 <Suspense
                   fallback={
@@ -877,6 +890,31 @@ export function AppShell() {
             )}
             {!preview && (
               <>
+                <Dropdown.Root modal={false}>
+                  <Dropdown.Trigger asChild>
+                    <button type="button" title="Switch page" aria-label="Switch page"
+                      className="absolute bottom-20 right-4 z-30 grid size-10 place-items-center rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface)] text-[var(--text-secondary)] shadow-[var(--shadow-panel)] hover:text-[var(--text-main)] focus-visible:outline-2 focus-visible:outline-sky-500 sm:right-6">
+                      <FileStack className="size-4" />
+                    </button>
+                  </Dropdown.Trigger>
+                  <Dropdown.Portal>
+                    <Dropdown.Content side="top" align="end" sideOffset={8} collisionPadding={12}
+                      className="max-h-[min(55vh,var(--radix-dropdown-menu-content-available-height))] w-64 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface)] p-1.5 shadow-[var(--shadow-panel)]" aria-label="Project pages">
+                      <Dropdown.Label className="px-2 py-1.5 text-xs font-semibold text-[var(--text-main)]">Project pages</Dropdown.Label>
+                      {project.slides.map((page, index) => (
+                        <Dropdown.Item key={page.id} textValue={pageName(page, index)} onSelect={() => {
+                          useEditorStore.getState().selectSlide(page.id);
+                          setBoardMode(false);
+                          setActiveTool("move");
+                        }} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none data-[highlighted]:bg-[var(--bg-surface-elevated)]">
+                          <SlidePreview slide={page} className="pointer-events-none h-9 w-8 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-main)]">{index + 1}. {pageName(page, index)}</span>
+                          {slide?.id === page.id && <Check aria-label="Current page" className="size-3.5 shrink-0 text-sky-500" />}
+                        </Dropdown.Item>
+                      ))}
+                    </Dropdown.Content>
+                  </Dropdown.Portal>
+                </Dropdown.Root>
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -894,7 +932,7 @@ export function AppShell() {
                   <div className="flex items-center rounded-2xl border border-[var(--border-base)] bg-[var(--bg-surface)]/95 p-1.5 shadow-[var(--shadow-panel)] backdrop-blur-xl">
                     <button
                       type="button"
-                      onClick={() => setBoardMode(!boardMode)}
+                      onClick={() => { setBoardMode(!boardMode); setActiveTool(boardMode ? "move" : "hand"); }}
                       title={boardMode ? "Exit infinite canvas (Switch to Page view)" : "Infinite canvas (Overview of all frames)"}
                       aria-label="Toggle infinite canvas"
                       aria-pressed={boardMode}
@@ -904,15 +942,14 @@ export function AppShell() {
                           : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-main)]"
                       }`}
                     >
-                      <LayoutGrid className="size-4" />
-                      <span className="hidden sm:inline">Canvas</span>
+                      <Focus className="size-4" />
                     </button>
                   </div>
 
                   <FigmaToolbar
-                    activeTool={activeTool}
+                    activeTool={boardMode ? "hand" : activeTool}
                     onSelectTool={(tool) => {
-                      setBoardMode(false);
+                      if (tool !== "hand") setBoardMode(false);
                       setActiveTool(tool);
                     }}
                     onAddText={() => {

@@ -1,10 +1,12 @@
-export type ShortcutId = "undo" | "redo" | "duplicate" | "save" | "export" | "delete" | "addText" | "guides" | "help";
+export type ShortcutId = "undo" | "redo" | "duplicate" | "save" | "export" | "delete" | "addText" | "guides" | "help" | "group" | "ungroup";
 import { readStoredJson, writeStoredValue } from "../lib/safe-storage";
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutId, string[]> = {
   undo: ["Ctrl+Z", "Meta+Z"],
   redo: ["Ctrl+Y", "Meta+Y", "Ctrl+Shift+Z", "Meta+Shift+Z"],
   duplicate: ["Ctrl+D", "Meta+D"],
+  group: ["Ctrl+G", "Meta+G"],
+  ungroup: ["Ctrl+Shift+G", "Meta+Shift+G"],
   save: ["Ctrl+S", "Meta+S"],
   export: ["Ctrl+E", "Meta+E"],
   delete: ["Delete", "Backspace"],

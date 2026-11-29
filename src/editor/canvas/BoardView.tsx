@@ -9,21 +9,41 @@ export function BoardView({ zoom, onOpenPage }: { zoom: number; onOpenPage: () =
   const selectedId = useEditorStore((state) => state.selectedSlideId);
   const selectSlide = useEditorStore((state) => state.selectSlide);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const dragStart = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const dragStart = useRef<{ id: number; x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
 
   return <div
-    className="relative h-full w-full overflow-hidden bg-[var(--bg-app)]"
+    aria-label="Infinite canvas"
+    className="relative h-full w-full touch-none select-none overflow-hidden bg-[var(--bg-app)] cursor-grab active:cursor-grabbing"
     onPointerDown={(event) => {
-      if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
-      dragStart.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y };
-      event.currentTarget.setPointerCapture(event.pointerId);
+      if (event.button !== 0 || !event.isPrimary) return;
+      suppressClick.current = false;
+      dragStart.current = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y, moved: false };
     }}
     onPointerMove={(event) => {
-      if (!dragStart.current) return;
-      setPan({ x: dragStart.current.panX + event.clientX - dragStart.current.x, y: dragStart.current.panY + event.clientY - dragStart.current.y });
+      const start = dragStart.current;
+      if (!start || start.id !== event.pointerId) return;
+      const x = event.clientX - start.x;
+      const y = event.clientY - start.y;
+      if (!start.moved) {
+        if (Math.hypot(x, y) < 5) return;
+        start.moved = true;
+        suppressClick.current = true;
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      setPan({ x: start.panX + x, y: start.panY + y });
     }}
     onPointerUp={() => { dragStart.current = null; }}
     onPointerCancel={() => { dragStart.current = null; }}
+    onPointerLeave={() => { if (!dragStart.current?.moved) dragStart.current = null; }}
+    onLostPointerCapture={() => { dragStart.current = null; }}
+    onClickCapture={event => {
+      if (suppressClick.current && event.detail > 0) event.stopPropagation();
+    }}
+    onDoubleClickCapture={event => {
+      if (suppressClick.current) event.stopPropagation();
+    }}
+    onDragStart={event => event.preventDefault()}
     onWheel={(event) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
@@ -34,7 +54,7 @@ export function BoardView({ zoom, onOpenPage }: { zoom: number; onOpenPage: () =
     <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-1.5 rounded-md border border-[var(--border-base)] bg-[var(--bg-surface)]/90 px-2.5 py-1.5 text-[10px] text-[var(--text-muted)] shadow-sm backdrop-blur-sm">
       <Move className="size-3" /> Infinite canvas · drag to pan · Ctrl/⌘ + scroll to zoom
     </div>
-    <div className="absolute left-1/2 top-1/2 grid w-max grid-cols-2 gap-x-12 gap-y-12 p-12 transition-transform duration-100" style={{ transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${zoom})`, transformOrigin: "center" }}>
+    <div className="absolute left-1/2 top-1/2 grid w-max grid-cols-2 gap-x-12 gap-y-12 p-12" style={{ transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${zoom})`, transformOrigin: "center" }}>
       {project.slides.map((slide, index) => {
         const selected = slide.id === selectedId;
         const width = slide.width > slide.height ? 300 : 220;

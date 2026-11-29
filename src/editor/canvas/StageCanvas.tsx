@@ -6,7 +6,7 @@ import { paintsFor, type PaintSlot } from "../../model/paints";
 import { hasShadow } from "../../model/types";
 import { DrawingSurface, type StrokeStyle } from "./DrawingSurface";
 import { isDrawingTool, vectorPath } from "../../model/drawing";
-import { frameAncestors, frameClipPath, isFrame, orderedLayers } from "../../model/frames";
+import { frameAncestors, frameClipPath, groupableLayers, isFrame, isGroup, orderedLayers, subtreeIds } from "../../model/frames";
 import type Konva from "konva";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Group, Image as KonvaImage, Layer, Line, Path, Rect, Ellipse, Stage, Text, Transformer } from "react-konva";
@@ -129,6 +129,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   const setImageAsBackground = useEditorStore((s) => s.setImageAsBackground);
   const updateSlide = useEditorStore((s) => s.updateSlide);
   const activeTool = useEditorStore((state) => state.activeTool);
+  const canPan = isSpaceDown || activeTool === "hand";
   const addFrame = useEditorStore((state) => state.addFrame);
   const setActiveTool = useEditorStore((state) => state.setActiveTool);
   const addComment = useEditorStore((state) => state.addComment);
@@ -209,10 +210,13 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   }, [selectedLayers, selectedLayerIds, hideUi, editingId]);
 
   const watermark = slide?.watermark;
+  const brandName = watermark?.brandName?.trim();
+  const socialHandle = watermark?.socialHandle?.trim();
+  const customWatermark = Boolean(brandName || socialHandle);
   const [logoCanvas, setLogoCanvas] = useState<HTMLCanvasElement | undefined>();
 
   useEffect(() => {
-    if (!slide || !watermark?.enabled) return;
+    if (!watermark?.enabled || customWatermark) return;
     const svg = resolvedTone === "light" ? project.brand.logoLight : project.brand.logoDark;
     let cancelled = false;
     void rasterizeSvg(svg, watermark.size, 2).then((canvas) => {
@@ -221,7 +225,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
     return () => {
       cancelled = true;
     };
-  }, [project.brand.logoDark, project.brand.logoLight, resolvedTone, slide, watermark?.enabled, watermark?.size]);
+  }, [project.brand.logoDark, project.brand.logoLight, resolvedTone, customWatermark, watermark?.enabled, watermark?.size]);
 
   useEffect(() => {
     if (!slide || !watermark?.enabled || watermark.tone !== "auto") {
@@ -232,7 +236,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
     }
     const stage = stageRef.current;
     if (!stage) return;
-    const box = watermarkBox(slide.width, slide.height, watermark.size, watermark.position);
+    const box = watermarkBox(slide.width, slide.height, watermark.size, watermark.position, customWatermark ? 4 : undefined);
     const timer = window.setTimeout(() => {
       try {
         const tone = pickLogoTone(stage, box, useEditorStore.getState().resolvedTone);
@@ -246,6 +250,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
     setResolvedTone,
     slide,
     watermark,
+    customWatermark,
     watermark?.enabled,
     watermark?.position,
     watermark?.size,
@@ -256,11 +261,20 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
 
   const onLayerDragStart = useCallback(
     (layerId: string) => {
-      const ids = selectedIds.has(layerId) ? selectedLayerIds : [layerId];
-      if (!selectedIds.has(layerId)) selectLayer(layerId);
+      const layers = slide?.layers ?? [];
+      const byId = new Map(layers.map(layer => [layer.id, layer]));
+      const hit = byId.get(layerId);
+      const ancestors = hit ? frameAncestors(hit, byId) : [];
+      const owner = ancestors.find(layer => selectedIds.has(layer.id) && isGroup(layer))
+        ?? ancestors.filter(isGroup).at(-1);
+      const root = selectedIds.has(layerId) ? layerId : owner?.id ?? layerId;
+      const roots = selectedIds.has(root) ? selectedLayerIds : [root];
+      if (!selectedIds.has(root)) selectLayer(root);
+      const ids = subtreeIds(layers, roots.filter(id => byId.has(id) && isGroup(byId.get(id)!)));
+      roots.forEach(id => ids.add(id));
       const snapshot: Record<string, { x: number; y: number }> = {};
       for (const id of ids) {
-        if (slide?.layers.find((layer) => layer.id === id)?.locked) continue;
+        if (byId.get(id)?.locked && roots.includes(id)) continue;
         const node = boundNodes.current[id];
         if (node) snapshot[id] = { x: node.x(), y: node.y() };
       }
@@ -377,6 +391,11 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
       }
       return;
     }
+    const hit = layersById.get(id);
+    if (hit && !selectedIds.has(id)) {
+      const groups = frameAncestors(hit, layersById).filter(isGroup);
+      id = groups.find(group => selectedIds.has(group.id))?.id ?? groups.at(-1)?.id ?? id;
+    }
     if (!selectedIds.has(id)) selectLayer(id);
     const ids = selectedIds.has(id) ? selectedLayerIds : [id];
     setContextMenu({ x: event.evt.clientX, y: event.evt.clientY, ids, target: "layer" });
@@ -441,6 +460,12 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   const menuActions: CanvasMenuAction[] = !contextMenu ? [] : contextMenu.target === "background" ? [
     { label: "Remove background image", icon: "remove-background", danger: true, onSelect: () => updateSlide({ background: { kind: "solid", color: "#1C1917" } }) },
   ] : [
+    ...(groupableLayers(slide?.layers ?? [], contextMenu.ids).length ? [{
+      label: "Group selection", icon: "group" as const, onSelect: () => useEditorStore.getState().groupLayers(contextMenu.ids),
+    }] : []),
+    ...(slide?.layers.some(layer => contextMenu.ids.includes(layer.id) && (isGroup(layer) || layer.groupId)) ? [{
+      label: "Ungroup", icon: "ungroup" as const, onSelect: () => useEditorStore.getState().ungroupLayers(contextMenu.ids),
+    }] : []),
     { label: "Duplicate", icon: "copy", onSelect: () => duplicateLayer(contextMenu.ids) },
     { label: "Bring to Front", icon: "front", onSelect: () => moveLayers(contextMenu.ids, "top") },
     { label: "Send to Back", icon: "back", onSelect: () => moveLayers(contextMenu.ids, "bottom") },
@@ -449,7 +474,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   ];
 
   const setCanvasCursor = (cursor: string) => {
-    if (isSpaceDown) return;
+    if (canPan) return;
     const container = stageRef.current?.container();
     if (container) container.style.cursor = cursor;
   };
@@ -465,7 +490,8 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
 
   const bg = slide.background;
   const safeBounds = safeGuideBounds(safeGuidePreset, slide.width, slide.height);
-  const wmBox = watermarkBox(slide.width, slide.height, slide.watermark.size, slide.watermark.position);
+  const wmBox = watermarkBox(slide.width, slide.height, slide.watermark.size, slide.watermark.position, customWatermark ? 4 : undefined);
+  const watermarkAlign = slide.watermark.position === "bc" ? "center" : slide.watermark.position.endsWith("r") ? "right" : "left";
 
   const patternSource = (id: string) => {
     const layer = layersById.get(id);
@@ -739,30 +765,33 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
       ref={wrapRef}
       aria-label="Canvas workspace"
       onPointerDown={event => {
-        if (event.target === event.currentTarget && event.button === 0 && !isSpaceDown && !hideUi) {
+        if (event.target === event.currentTarget && event.button === 0 && !canPan && !hideUi) {
           selectLayer(null); setEditingId(null);
         }
       }}
       className={`relative h-full w-full overflow-hidden transition-colors ${
-        isSpaceDown ? "cursor-grab active:cursor-grabbing" : ""
+        canPan && !hideUi ? "touch-none select-none cursor-grab active:cursor-grabbing" : ""
       } ${
         isDragOver ? "ring-2 ring-inset ring-sky-500 bg-sky-500/5" : ""
       }`}
-      onMouseDown={(e) => {
-        if (isSpaceDown) {
+      onPointerDownCapture={(e) => {
+        if (canPan && !hideUi && e.button === 0 && e.isPrimary) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
           isDraggingPan.current = true;
           panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
         }
       }}
-      onMouseMove={(e) => {
-        if (isDraggingPan.current && isSpaceDown) {
+      onPointerMove={(e) => {
+        if (isDraggingPan.current && e.currentTarget.hasPointerCapture(e.pointerId)) {
           setPan({
             x: e.clientX - panStart.current.x,
             y: e.clientY - panStart.current.y,
           });
         }
       }}
-      onMouseUp={() => {
+      onLostPointerCapture={() => {
         isDraggingPan.current = false;
       }}
       onDragOver={(event) => {
@@ -809,7 +838,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
           scaleX={scale}
           scaleY={scale}
           onPointerDown={(event) => {
-            if (!hideUi && !isSpaceDown && event.evt.button === 0 && (event.target === event.target.getStage() || event.target.findAncestor(".page-background", true))) {
+            if (!hideUi && !canPan && event.evt.button === 0 && (event.target === event.target.getStage() || event.target.findAncestor(".page-background", true))) {
               selectLayer(null);
               setEditingId(null);
             }
@@ -873,7 +902,18 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
                 />
               )}
             </Group>
-            {slide.watermark.enabled && logoCanvas && (
+            {slide.watermark.enabled && customWatermark && (
+              <Group x={wmBox.x} y={wmBox.y} opacity={slide.watermark.opacity} listening={false} name="creator-watermark">
+                {[{ text: brandName, size: 0.105, bold: true }, { text: socialHandle, size: 0.073, bold: false }]
+                  .filter(line => line.text).map((line, index) => (
+                    <Text key={line.bold ? "brand" : "handle"} text={line.text} width={wmBox.w}
+                      y={index * wmBox.w * 0.135} align={watermarkAlign} wrap="none" ellipsis
+                      fontFamily="Inter" fontSize={Math.min(wmBox.w * line.size, wmBox.w / ((line.text?.length ?? 1) * 0.65))}
+                      fontStyle={line.bold ? "bold" : "normal"} fill={resolvedTone === "light" ? "#ffffff" : "#111111"} />
+                  ))}
+              </Group>
+            )}
+            {slide.watermark.enabled && !customWatermark && logoCanvas && (
               <KonvaImage
                 image={logoCanvas}
                 x={wmBox.x}

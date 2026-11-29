@@ -174,17 +174,19 @@ export function Modal({
   onOpenChange,
   title,
   children,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   children: ReactNode;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="ui-modal-overlay fixed inset-0 z-40" />
-        <Dialog.Content className="ui-modal-content fixed z-50 overflow-auto rounded-xl border p-5">
+        <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus} className="ui-modal-content fixed z-50 overflow-auto rounded-xl border p-5">
           <Dialog.Title className="mb-4 text-sm font-semibold text-[var(--text-main)]">{title}</Dialog.Title>
           {children}
         </Dialog.Content>
