@@ -30,8 +30,8 @@ export function stockAssetBlob(photo: UnsplashPhoto): Blob {
   return new Blob([JSON.stringify({ url, description, photographer, profile, page, width, height })], { type: stockMime });
 }
 
-export async function assetSource(blob: Blob): Promise<{ url: string; name?: string; width?: number; height?: number; unsplash?: UnsplashAttribution }> {
-  if (blob.type !== stockMime) return { url: URL.createObjectURL(blob) };
+export async function assetSource(blob: Blob): Promise<{ url: string; name?: string; width?: number; height?: number; unsplash?: UnsplashAttribution; isFont?: boolean }> {
+  if (blob.type !== stockMime) return { url: URL.createObjectURL(blob), ...(blob.type.startsWith("font/") ? { isFont: true } : {}) };
   if (blob.size > 16_384) throw new Error("The stock photo reference is too large.");
   const { url, description, photographer, profile, page, width, height } = JSON.parse(await blob.text());
   if (!trustedUrl(url, "images.unsplash.com") || !trustedUrl(profile, "unsplash.com") ||

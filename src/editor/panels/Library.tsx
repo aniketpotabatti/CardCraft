@@ -127,7 +127,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
     return () => { cancelled = true; };
   }, []);
 
-  const assetCount = Object.keys(assets).length;
+  const assetCount = Object.values(assets).filter(asset => !asset.isFont).length;
   const referencedAssets = useMemo(() => {
     const ids = new Set<string>();
     for (const item of project.slides) {
@@ -392,7 +392,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   };
 
   const visibleAssets = Object.entries(assets).filter(([id, asset]) =>
-    (mediaFolder === "__all__" || (mediaFolder === "__unfiled__" ? !asset.folder : asset.folder === mediaFolder)) &&
+    !asset.isFont && (mediaFolder === "__all__" || (mediaFolder === "__unfiled__" ? !asset.folder : asset.folder === mediaFolder)) &&
     `${asset.name ?? "saved image"} ${asset.width ?? ""} ${asset.height ?? ""} ${id}`.toLowerCase().includes(mediaQuery.trim().toLowerCase())
   );
   const visibleComponents = components.filter((component) => component.name.toLowerCase().includes(componentQuery.trim().toLowerCase()));
@@ -650,6 +650,16 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
               <input value={componentQuery} onChange={(event) => setComponentQuery(event.target.value)} placeholder="Search components" aria-label="Search components" data-workspace-search className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-input)] pl-8 pr-3 text-xs text-[var(--text-main)] outline-none focus:border-sky-500" />
             </label>
             {componentError && <p role="alert" className="rounded-md border border-rose-500/20 bg-rose-500/5 px-2.5 py-2 text-[11px] text-rose-500">{componentError}</p>}
+            {project.components?.some(component => component.name.toLowerCase().includes(componentQuery.trim().toLowerCase())) && <div className="grid gap-2">
+              <h3 className="text-xs font-semibold">Linked project components</h3>
+              {project.components.filter(component => component.name.toLowerCase().includes(componentQuery.trim().toLowerCase())).map(component =>
+                <div key={component.id} className="grid gap-1 rounded-lg border border-[var(--border-base)] p-2">
+                  <span className="truncate text-xs">{component.name}</span>
+                  {component.variants.map(variant => <Button key={variant.id} className="h-7 text-[10px]"
+                    aria-label={`Insert ${component.name} · ${variant.name}`}
+                    onClick={() => useEditorStore.getState().insertLinkedComponent(component.id, variant.id)}>Insert {variant.name}</Button>)}
+                </div>)}
+            </div>}
             {visibleComponents.length ? <div className="grid grid-cols-2 gap-2">
               {visibleComponents.map((component) => {
                 const preview = { ...layoutPreviewBase, id: `component-preview-${component.id}`, width: component.width, height: component.height, background: { kind: "solid" as const, color: "#18181b" }, layers: component.layers };

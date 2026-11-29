@@ -8,7 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { Button, Input } from "../../app/ui";
 import { activeLayers, activeSlide, useEditorStore } from "../../model/store";
 import { SlidePreview } from "./SlidePreview";
-import { useEffect, useState, useRef } from "react";
+import { Fragment, useEffect, useState, useRef } from "react";
 import type { Slide } from "../../model/types";
 
 export function FigmaLeftSidebar({ onOpenPage, active }: { onOpenPage: () => void; active: boolean }) {
@@ -35,7 +35,8 @@ export function FigmaLeftSidebar({ onOpenPage, active }: { onOpenPage: () => voi
   };
   const match = term ? slides.flatMap((page, index) => {
     const name = pageName(page, index);
-    const pages = name.toLowerCase().includes(term) ? [{ pageId: page.id, label: name, layerId: undefined, detail: "Page" }] : [];
+    const pages = (name.toLowerCase().includes(term) || page.section?.toLowerCase().includes(term))
+      ? [{ pageId: page.id, label: name, layerId: undefined, detail: page.section ?? "Page" }] : [];
     return [...pages, ...orderedLayers(page.layers, true).filter(layer => layerName(layer).toLowerCase().includes(term))
       .map(layer => ({ pageId: page.id, layerId: layer.id, label: layerName(layer), detail: name }))];
   }) : [];
@@ -129,13 +130,16 @@ function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
               const title =
                 pageName(slide, index);
               return (
+                <Fragment key={slide.id}>
+                {(slide.section || index > 0) && slide.section !== slides[index - 1]?.section &&
+                  <h3 className="mt-1 px-2.5 py-1 text-[10px] font-semibold text-[var(--text-muted)]">{slide.section ?? "Unsectioned"}</h3>}
                 <SortablePageItem
-                  key={slide.id}
                   slide={slide}
                   title={title}
                   isSelected={isSelected}
                   onSelect={() => { selectSlide(slide.id); onOpenPage(); }}
                 />
+                </Fragment>
               );
             })}
           </div>
@@ -249,7 +253,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                     onClick={() => setCollapsed(previous => { const next = new Set(previous); if (next.has(layer.id)) next.delete(layer.id); else next.add(layer.id); return next; })}>
                     {collapsed.has(layer.id) ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                   </button>}
-                  {renaming === layer.id ? <input autoFocus aria-label="Group name" defaultValue={label}
+                  {renaming === layer.id ? <input autoFocus aria-label={isGroup(layer) ? "Group name" : "Layer name"} defaultValue={label} maxLength={256}
                     className="min-w-0 flex-1 rounded bg-[var(--bg-input)] px-1 text-xs"
                     onBlur={event => {
                       const name = event.currentTarget.value.trim();
@@ -264,7 +268,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                     aria-pressed={isSelected}
                     onClick={event => selectRow(event, layer.id)}
                     onDoubleClick={isGroup(layer) ? () => setRenaming(layer.id) : undefined}
-                    onKeyDown={event => { if (isGroup(layer) && event.key === "F2") { event.preventDefault(); setRenaming(layer.id); } }}
+                    onKeyDown={event => { if (!layer.locked && event.key === "F2") { event.preventDefault(); setRenaming(layer.id); } }}
                     className="flex min-w-0 flex-1 items-center gap-2 truncate text-left text-xs"
                   >
                     <span className="shrink-0 text-[var(--text-muted)] group-hover:text-inherit">

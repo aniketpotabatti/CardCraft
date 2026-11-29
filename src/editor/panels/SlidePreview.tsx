@@ -8,6 +8,7 @@ import { useId } from "react";
 import { useEditorStore } from "../../model/store";
 
 interface SlidePreviewProps {
+  assetsOverride?: Record<string, { url: string }>;
   slide: Slide;
   className?: string;
   style?: CSSProperties;
@@ -34,6 +35,7 @@ function textLines(layer: TextLayer, slideWidth: number) {
 }
 
 function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; assets: Record<string, { url: string }> }) {
+  if (layer.type === "shape" && layer.isMask) return null;
   const transform = layer.flipX || layer.flipY ? `translate(${layer.flipX ? 2 * layer.x + layer.width : 0} ${layer.flipY ? 2 * layer.y + ("height" in layer ? layer.height : layer.fontSize * layer.lineHeight) : 0}) scale(${layer.flipX ? -1 : 1} ${layer.flipY ? -1 : 1})` : undefined;
   if (layer.type === "shape") {
     const shadowId = `preview-shape-shadow-${slide.id}-${layer.id}`;
@@ -108,9 +110,10 @@ function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; as
   );
 }
 
-export function SlidePreview({ slide, className = "", style, emptyImageSlots = false, footer }: SlidePreviewProps) {
+export function SlidePreview({ slide, className = "", style, emptyImageSlots = false, footer, assetsOverride }: SlidePreviewProps) {
   const byId = new Map(slide.layers.map(layer => [layer.id, layer]));
-  const assets = useEditorStore((state) => state.assets);
+  const liveAssets = useEditorStore((state) => state.assets);
+  const assets = assetsOverride ?? liveAssets;
   const background = slide.background.kind === "solid" ? slide.background.color : slide.background.kind === "gradient" ? `url(#preview-gradient-${slide.id})` : "#27272a";
   const slots = emptyImageSlots ? getImageSlots(slide) : [];
   const imageSlots = emptyImageSlots
@@ -122,7 +125,15 @@ export function SlidePreview({ slide, className = "", style, emptyImageSlots = f
     <div className={`relative overflow-hidden rounded-md bg-black/10 ${className}`} style={style}>
       <svg viewBox={`0 0 ${slide.width} ${slide.height}`} className="block size-full" role="img" aria-label="Slide design preview" preserveAspectRatio="xMidYMid meet">
         <defs>
-          {slide.layers.filter(isFrame).filter(frame => frame.clipContent).map(frame => <clipPath key={frame.id} id={clipPrefix + frame.id}><rect width={frame.width} height={frame.height} rx={frame.cornerRadius} transform={frameTransform(frame).toString()} /></clipPath>)}
+          {slide.layers.filter(isFrame).filter(frame => frame.clipContent).map(frame => {
+            const transform = frameTransform(frame).toString();
+            const path = frame.isMask ? vectorPath(frame) : undefined;
+            return <clipPath key={frame.id} id={clipPrefix + frame.id}>
+              {path ? <path d={path} transform={transform} /> : frame.isMask && frame.shape === "ellipse"
+                ? <ellipse cx={frame.width / 2} cy={frame.height / 2} rx={frame.width / 2} ry={frame.height / 2} transform={transform} />
+                : <rect width={frame.width} height={frame.height} rx={frame.cornerRadius} transform={transform} />}
+            </clipPath>;
+          })}
           {slide.background.kind === "gradient" && (
             <linearGradient id={`preview-gradient-${slide.id}`} gradientTransform={`rotate(${slide.background.angle}, 0.5, 0.5)`}>
               <stop offset="0%" stopColor={slide.background.from} />

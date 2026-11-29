@@ -79,14 +79,32 @@ export function HistoryPanel({ open, onOpenChange }: { open: boolean; onOpenChan
         ))}
       </div>
       <Modal open={!!comparison} onOpenChange={(open) => { if (!open) setComparison(null); }} title="Compare versions">
-        {comparison && <ProjectComparison older={comparison} current={project} />}
+        {comparison && <ProjectComparison key={comparison.id} older={comparison} current={project} />}
       </Modal>
     </Modal>
   );
 }
 
 function ProjectComparison({ older, current }: { older: NamedSnapshot; current: Project }) {
-  const [selectedSlideId, setSelectedSlideId] = useState(older.project.slides[0]?.id ?? "");
+  const [selectedSlideId, setSelectedSlideId] = useState(older.project.slides[0]?.id ?? current.slides[0]?.id ?? "");
+  const [snapshotAssets, setSnapshotAssets] = useState<Record<string, { url: string }>>();
+  useEffect(() => {
+    if (!older.assets) return;
+    let disposed = false;
+    const urls = new Set<string>();
+    void Promise.all(Object.entries(older.assets).map(async ([id, blob]) => {
+      try {
+        const source = await assetSource(blob);
+        if (source.url.startsWith("blob:")) {
+          if (disposed) URL.revokeObjectURL(source.url); else urls.add(source.url);
+        }
+        return [id, source] as const;
+      } catch { return null; }
+    })).then(entries => {
+      if (!disposed) setSnapshotAssets(Object.fromEntries(entries.flatMap(entry => entry ? [entry] : [])));
+    });
+    return () => { disposed = true; urls.forEach(url => URL.revokeObjectURL(url)); };
+  }, [older.assets]);
   const previousSlides = new Map(older.project.slides.map((slide) => [slide.id, slide]));
   const currentSlides = new Map(current.slides.map((slide) => [slide.id, slide]));
   const added = current.slides.filter((slide) => !previousSlides.has(slide.id));
@@ -106,15 +124,18 @@ function ProjectComparison({ older, current }: { older: NamedSnapshot; current: 
   const summary = slideChanges.length || brandChanged || older.project.name !== current.name
     ? [...slideChanges, ...(brandChanged ? ["Brand kit changed"] : []), ...(older.project.name !== current.name ? ["Project name changed"] : [])]
     : [];
-  const selectedOlder = older.project.slides.find((slide) => slide.id === selectedSlideId) ?? older.project.slides[0];
-  const selectedCurrent = current.slides.find((slide) => slide.id === selectedSlideId) ?? current.slides[0];
+  const selectedOlder = previousSlides.get(selectedSlideId);
+  const selectedCurrent = currentSlides.get(selectedSlideId);
+  const comparable = [...older.project.slides, ...added];
 
   return <div className="grid max-w-3xl gap-4">
     <p className="text-xs text-[var(--text-muted)]">Compare slide layouts side by side. Structural changes are listed below.</p>
-    {older.project.slides.length > 0 && <div className="grid gap-2 rounded-lg border border-[var(--border-base)] p-3">
-      <label className="text-[10px] font-medium text-[var(--text-secondary)]">Compare page<select value={selectedSlideId} onChange={(event) => setSelectedSlideId(event.target.value)} className="ml-2 h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-main)]">{older.project.slides.map((slide, index) => <option key={slide.id} value={slide.id}>Page {index + 1} · {slideName(slide, index)}</option>)}</select></label>
+    {comparable.length > 0 && <div className="grid gap-2 rounded-lg border border-[var(--border-base)] p-3">
+      <label className="text-[10px] font-medium text-[var(--text-secondary)]">Compare page<select value={selectedSlideId} onChange={(event) => setSelectedSlideId(event.target.value)} className="ml-2 h-8 rounded border border-[var(--border-strong)] bg-[var(--bg-input)] px-2 text-xs text-[var(--text-main)]">{comparable.map((slide, index) => <option key={slide.id} value={slide.id}>{slideName(slide, index)}</option>)}</select></label>
       <div className="grid grid-cols-2 gap-3">
-        <div className="grid content-start gap-1.5"><span className="text-[10px] font-semibold text-[var(--text-secondary)]">Snapshot</span>{selectedOlder && <SlidePreview slide={selectedOlder} className="w-full overflow-hidden rounded-md border border-[var(--border-base)]" style={{ aspectRatio: `${selectedOlder.width} / ${selectedOlder.height}` }} />}</div>
+        <div className="grid content-start gap-1.5"><span className="text-[10px] font-semibold text-[var(--text-secondary)]">Snapshot</span>{selectedOlder
+          ? <SlidePreview slide={selectedOlder} assetsOverride={older.assets ? snapshotAssets ?? {} : undefined} className="w-full overflow-hidden rounded-md border border-[var(--border-base)]" style={{ aspectRatio: `${selectedOlder.width} / ${selectedOlder.height}` }} />
+          : <div className="grid aspect-[4/5] place-items-center rounded-md border border-dashed border-[var(--border-strong)] text-[10px]">Page added after snapshot</div>}</div>
         <div className="grid content-start gap-1.5"><span className="text-[10px] font-semibold text-[var(--text-secondary)]">Current version</span>{selectedCurrent ? <SlidePreview slide={selectedCurrent} className="w-full overflow-hidden rounded-md border border-[var(--border-base)]" style={{ aspectRatio: `${selectedCurrent.width} / ${selectedCurrent.height}` }} /> : <div className="grid aspect-[4/5] place-items-center rounded-md border border-dashed border-[var(--border-strong)] text-[10px] text-[var(--text-muted)]">Page removed</div>}</div>
       </div>
     </div>}

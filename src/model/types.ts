@@ -54,6 +54,9 @@ export interface Crop {
 }
 
 export interface LayerShadow {
+  prototypeTransition?: PrototypeTransition;
+  fillVariableId?: string;
+  componentPartId?: string;
   effects?: LayerEffect[];
   isolated?: boolean;
   fills?: Paint[];
@@ -69,6 +72,12 @@ export interface LayerShadow {
   shadowOpacity?: number;
   shadowOffsetX?: number;
   shadowOffsetY?: number;
+}
+
+export interface PrototypeTransition {
+  type: "instant" | "fade" | "slide";
+  duration: number;
+  easing: "ease-out" | "ease-in-out" | "linear";
 }
 
 export type ShaderPreset = "waves" | "halftone" | "glow";
@@ -251,6 +260,9 @@ export interface ShapeLayer extends LayerShadow {
   prototypeTargetSlideId?: string;
   isFrame?: boolean;
   isGroup?: boolean;
+  isMask?: boolean;
+  compoundPath?: [number, number][][][];
+  componentLink?: { id: string; variantId: string };
   clipContent?: boolean;
   layoutGuides?: LayoutGuide[];
   autoLayout?: SlideAutoLayout;
@@ -312,6 +324,8 @@ export interface BrandKit {
 }
 
 export interface Slide extends LayerShadow {
+  gapVariableId?: string;
+  section?: string;
   backgroundVisible?: boolean;
   id: string;
   aspect: AspectId;
@@ -348,12 +362,34 @@ export interface DesignComment {
 }
 
 export interface Project {
+  variableMode?: "default" | "alternate";
+  variables?: DesignVariable[];
+  components?: LinkedComponent[];
+  fonts?: { family: string; assetId: string }[];
   id: string;
   name: string;
   slides: Slide[];
   brand: BrandKit;
   comments?: DesignComment[];
   updatedAt: number;
+}
+
+export type DesignVariable =
+  | { id: string; name: string; kind: "color"; default: string; alternate: string }
+  | { id: string; name: string; kind: "spacing"; default: number; alternate: number };
+
+export interface ComponentVariant {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  layers: Layer[];
+}
+
+export interface LinkedComponent {
+  id: string;
+  name: string;
+  variants: ComponentVariant[];
 }
 
 export interface LayoutSlot {

@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, Fol
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { ShareMenu } from "../editor/panels/ShareMenu";
 import { Inspector, PrototypeInspector } from "../editor/panels/Inspector";
@@ -12,13 +12,16 @@ import type { LibraryTab } from "../editor/panels/Library";
 import { FigmaLeftSidebar } from "../editor/panels/WorkspacePanel";
 import { FigmaToolbar } from "./FigmaToolbar";
 import { ZoomControl } from "./ZoomControl";
-import { ReviewPanel } from "../editor/panels/ReviewPanel";
+import { ProjectTextDialog } from "../editor/panels/ProjectTextDialog";
+import { ProjectFontLoader, ProjectFontsDialog } from "../editor/panels/ProjectFonts";
+import type { ProductionTool } from "../editor/panels/ProductionTools";
+import { PublishReview } from "../editor/panels/ReviewSharing";
 import { ingestImage, ingestVideo } from "../lib/image-ingest";
 import { downloadBlob, slugify } from "../lib/download";
 import { captureProjectAssets, deleteStoredProject, loadAsset, loadProjects, projectAssetIds, saveProject, saveSnapshot } from "../lib/idb";
 import { assetSource } from "../lib/asset-source";
 import { createProject } from "../model/document";
-import type { Project } from "../model/types";
+import type { Project, PrototypeTransition } from "../model/types";
 import { activeSlide, useEditorStore } from "../model/store";
 import { Button, Input, Modal } from "./ui";
 import { Keyboard } from "./Keyboard";
@@ -34,6 +37,8 @@ import { isProjectDocument } from "../model/validation";
 
 const AssistantPanel = lazy(() => import("../editor/panels/AssistantPanel").then(module => ({ default: module.AssistantPanel })));
 const Library = lazy(() => import("../editor/panels/Library").then(module => ({ default: module.Library })));
+const ReviewPanel = lazy(() => import("../editor/panels/ReviewPanel").then(module => ({ default: module.ReviewPanel })));
+const ProductionTools = lazy(() => import("../editor/panels/ProductionTools").then(module => ({ default: module.ProductionTools })));
 const CollaborationPanel = lazy(() => import("../collab/CollaborationPanel").then((module) => ({ default: module.CollaborationPanel })));
 const StageCanvas = lazy(() => import("../editor/canvas/StageCanvas").then((module) => ({ default: module.StageCanvas })));
 type WorkspacePanelId = "file" | "assets" | "assistant";
@@ -179,6 +184,12 @@ export function AppShell() {
   const [boardMode, setBoardMode] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [projectTextMode, setProjectTextMode] = useState<"replace" | "rename">();
+  const [fontsOpen, setFontsOpen] = useState(false);
+  const [productionTool, setProductionTool] = useState<ProductionTool>();
+  const [publishReviewOpen, setPublishReviewOpen] = useState(false);
+  const [transitionRequest, setTransitionRequest] = useState<{ id: string; transition: PrototypeTransition }>();
+  const transitionSurface = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const snapToGrid = useEditorStore((s) => s.snapToGrid);
   const setSnapToGrid = useEditorStore((s) => s.setSnapToGrid);
@@ -272,6 +283,14 @@ export function AppShell() {
     ...WORKSPACE_TOOLS.map(({ id, label }) => ({ id: `panel-${id}`, label: `Open ${label}`, group: "Workspace", run: () => openWorkspacePanel(id) })),
     { id: "add-text", label: "Add text", group: "Insert", run: addText },
     { id: "add-shape", label: "Add shape", group: "Insert", run: addShape },
+    { id: "find-replace", label: "Find and replace text", group: "Edit", run: () => setProjectTextMode("replace") },
+    { id: "rename-layers", label: "Rename selected layers", group: "Edit", run: () => setProjectTextMode("rename") },
+    { id: "project-fonts", label: "Upload and manage project fonts", group: "Project", run: () => setFontsOpen(true) },
+    { id: "variables", label: "Design variables", group: "Project", run: () => setProductionTool("variables") },
+    { id: "resize-formats", label: "Resize into formats", group: "Project", run: () => setProductionTool("resize") },
+    { id: "export-profiles", label: "Batch export profiles", group: "Project", run: () => setProductionTool("export") },
+    { id: "generate-csv", label: "Generate pages from CSV", group: "Project", run: () => setProductionTool("csv") },
+    { id: "publish-review", label: "Publish a review", group: "Project", run: () => setPublishReviewOpen(true) },
     { id: "board", label: boardMode ? "Return to page editor" : "Open infinite canvas", group: "View", run: () => setBoardMode((value) => !value) },
     { id: "focus-mode", label: focusMode ? "Exit distraction-free canvas" : "Collapse panels for focus", group: "View", run: () => setFocusMode((value) => !value) },
     { id: "fit", label: "Fit page to workspace", group: "View", run: () => setZoom(1) },
@@ -300,6 +319,15 @@ export function AppShell() {
     const next = state.project.slides[currentIndex + direction];
     if (next) state.selectSlide(next.id);
   };
+  useEffect(() => {
+    if (!preview || !transitionRequest || transitionRequest.id !== slide?.id || !transitionSurface.current ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const { type, duration, easing } = transitionRequest.transition;
+    const animation = transitionSurface.current.animate(type === "slide"
+      ? [{ opacity: 0, transform: "translateX(5%)" }, { opacity: 1, transform: "translateX(0)" }]
+      : [{ opacity: 0 }, { opacity: 1 }], { duration, easing });
+    return () => animation.cancel();
+  }, [preview, slide?.id, transitionRequest]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -487,10 +515,22 @@ export function AppShell() {
           if (!assetIds.has(id)) assetIds.set(id, nanoid());
           return assetIds.get(id)!;
         };
+        const remapPaintAssets = (paints: Project["slides"][number]["fills"]) => paints?.map(paint => ({
+          ...paint,
+          ...(paint.assetId ? { assetId: remapAsset(paint.assetId) } : {}),
+          ...(paint.posterId ? { posterId: remapAsset(paint.posterId) } : {}),
+        }));
+        const remapLayerAssets = (layer: Project["slides"][number]["layers"][number]) => ({
+          ...layer, fills: remapPaintAssets(layer.fills), strokes: remapPaintAssets(layer.strokes),
+          ...(layer.type === "image" ? { assetId: remapAsset(layer.assetId), videoAssetId: layer.videoAssetId ? remapAsset(layer.videoAssetId) : undefined } : {}),
+        });
         nextProject = {
           ...nextProject,
           id: nanoid(),
           name: `${nextProject.name} copy`,
+          fonts: nextProject.fonts?.map(font => ({ ...font, assetId: remapAsset(font.assetId) })),
+          components: nextProject.components?.map(component => ({ ...component, variants: component.variants.map(variant =>
+            ({ ...variant, layers: variant.layers.map(remapLayerAssets) })) })),
           updatedAt: Date.now(),
           slides: nextProject.slides.map((slide) => {
             slideIds.set(slide.id, nanoid());
@@ -499,17 +539,17 @@ export function AppShell() {
           }).map((slide) => ({
             ...slide,
             id: slideIds.get(slide.id)!,
+            fills: remapPaintAssets(slide.fills), strokes: remapPaintAssets(slide.strokes),
             background: slide.background.kind === "image" ? { ...slide.background, assetId: remapAsset(slide.background.assetId) } : slide.background,
             layers: slide.layers.map((layer) => {
               const groupId = layer.groupId;
               if (groupId && !groupIds.has(groupId)) groupIds.set(groupId, nanoid());
               return {
-                ...layer,
+                ...remapLayerAssets(layer),
                 id: layerIds.get(layer.id)!,
                 parentId: layer.parentId ? layerIds.get(layer.parentId) : undefined,
                 ...(layer.prototypeTargetSlideId ? { prototypeTargetSlideId: slideIds.get(layer.prototypeTargetSlideId) } : {}),
                 ...(layer.groupId ? { groupId: groupIds.get(layer.groupId) } : {}),
-                ...(layer.type === "image" ? { assetId: remapAsset(layer.assetId), videoAssetId: layer.videoAssetId ? remapAsset(layer.videoAssetId) : undefined } : {}),
               };
             }),
           })),
@@ -666,6 +706,13 @@ export function AppShell() {
           else closeLeftPanel();
         }} /></Suspense>}
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
+      {projectTextMode && <ProjectTextDialog mode={projectTextMode} close={() => setProjectTextMode(undefined)} />}
+      <ProjectFontLoader />
+      {fontsOpen && <ProjectFontsDialog close={() => setFontsOpen(false)} />}
+      {productionTool && <Suspense fallback={null}><ProductionTools key={project.id + productionTool} mode={productionTool}
+        close={() => setProductionTool(undefined)} prepareExport={prepareCanvasForExport}
+        review={() => { setProductionTool(undefined); setBoardMode(false); setRightPanelOpen(true); setRightPanelTab("review"); }} /></Suspense>}
+      {publishReviewOpen && <PublishReview close={() => setPublishReviewOpen(false)} />}
       <HistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} />
       <Modal open={projectsOpen} onOpenChange={setProjectsOpen} title="Your projects">
         <div className="grid max-w-2xl gap-3">
@@ -878,7 +925,12 @@ export function AppShell() {
                     </div>
                   }
                 >
-                  <StageCanvas stroke={inkStyles[ink]} />
+                  <div ref={transitionSurface} className="h-full w-full">
+                    <StageCanvas stroke={inkStyles[ink]} onFollowPrototype={(id, transition) => {
+                      setTransitionRequest(transition && transition.type !== "instant" ? { id, transition } : undefined);
+                      useEditorStore.getState().selectSlide(id);
+                    }} />
+                  </div>
                 </Suspense>
               )}
             </div>
@@ -902,7 +954,10 @@ export function AppShell() {
                       className="max-h-[min(55vh,var(--radix-dropdown-menu-content-available-height))] w-64 max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface)] p-1.5 shadow-[var(--shadow-panel)]" aria-label="Project pages">
                       <Dropdown.Label className="px-2 py-1.5 text-xs font-semibold text-[var(--text-main)]">Project pages</Dropdown.Label>
                       {project.slides.map((page, index) => (
-                        <Dropdown.Item key={page.id} textValue={pageName(page, index)} onSelect={() => {
+                        <Fragment key={page.id}>
+                        {(page.section || index > 0) && page.section !== project.slides[index - 1]?.section &&
+                          <Dropdown.Label className="mt-1 border-t border-[var(--border-base)] px-2 py-1 text-[10px] font-semibold text-[var(--text-muted)]">{page.section ?? "Unsectioned"}</Dropdown.Label>}
+                        <Dropdown.Item textValue={pageName(page, index)} onSelect={() => {
                           useEditorStore.getState().selectSlide(page.id);
                           setBoardMode(false);
                           setActiveTool("move");
@@ -911,6 +966,7 @@ export function AppShell() {
                           <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-main)]">{index + 1}. {pageName(page, index)}</span>
                           {slide?.id === page.id && <Check aria-label="Current page" className="size-3.5 shrink-0 text-sky-500" />}
                         </Dropdown.Item>
+                        </Fragment>
                       ))}
                     </Dropdown.Content>
                   </Dropdown.Portal>
@@ -1157,7 +1213,7 @@ export function AppShell() {
                 ) : rightPanelTab === "prototype" ? (
                   <PrototypeInspector onPreview={() => startPresentation("device")} />
                 ) : rightPanelTab === "review" ? (
-                  <ReviewPanel />
+                  <Suspense fallback={<p className="p-3 text-xs">Opening review…</p>}><ReviewPanel /></Suspense>
                 ) : (
                   <CommentsPanel />
                 )}

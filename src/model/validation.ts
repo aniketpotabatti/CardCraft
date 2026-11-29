@@ -120,6 +120,9 @@ function isLayer(value: unknown): value is Layer {
     || !optionalFinite(value, "shadowOffsetX", -100_000, 100_000) || !optionalFinite(value, "shadowOffsetY", -100_000, 100_000)
     || (value.shadowColor !== undefined && !hasText(value.shadowColor, 32))) return false;
   if (!hasValidPaints(value) || !validEffects(value)) return false;
+  const transition = value.prototypeTransition;
+  if (transition !== undefined && (!isRecord(transition) || !["instant", "fade", "slide"].includes(String(transition.type)) ||
+    !finite(transition.duration, 80, 1200) || !["ease-out", "ease-in-out", "linear"].includes(String(transition.easing)))) return false;
   if (value.exportSettings !== undefined && (!Array.isArray(value.exportSettings) || value.exportSettings.length > 12 || !value.exportSettings.every(isExportConfiguration))) return false;
   if (value.constraints !== undefined && !isConstraints(value.constraints)) return false;
   if (value.autoSizing !== undefined && !isAutoSizing(value.autoSizing)) return false;
@@ -137,6 +140,8 @@ function isLayer(value: unknown): value is Layer {
   if (value.type === "shape") {
     return (value.strokeStyle === undefined || isStrokeStyle(value.strokeStyle))
       && optionalBoolean(value, "clipContent")
+      && optionalBoolean(value, "isMask") && optionalBoolean(value, "isGroup")
+      && (value.compoundPath === undefined || validCompoundPath(value.compoundPath))
       && (value.layoutGuides === undefined || (Array.isArray(value.layoutGuides) && value.layoutGuides.length <= 32 && value.layoutGuides.every(isLayoutGuide)))
       && (value.autoLayout === undefined || isAutoLayout(value.autoLayout)) && isDrawingTool(String(value.shape)) && (value.points === undefined || (Array.isArray(value.points) && value.points.length <= 100000 && value.points.every(p => isRecord(p) && finite(p.x, 0, 1) && finite(p.y, 0, 1) && optionalFinite(p, "handleX") && optionalFinite(p, "handleY")))) && (value.sides === undefined || (Number.isInteger(value.sides) && finite(value.sides, 3, 60))) && finite(value.height, 1, 100_000)
       && hasText(value.fill, 32) && finite(value.cornerRadius, 0, 100_000) && optionalBoolean(value, "backgroundVisible") && optionalBoolean(value, "shadowEnabled")
@@ -147,8 +152,19 @@ function isLayer(value: unknown): value is Layer {
   return false;
 }
 
+function validCompoundPath(value: unknown) {
+  if (!Array.isArray(value)) return false;
+  let points = 0;
+  return value.length > 0 && value.every(polygon =>
+    Array.isArray(polygon) && polygon.length > 0 && polygon.every(ring => {
+      if (!Array.isArray(ring) || ring.length < 4 || (points += ring.length) > 20_000) return false;
+      return ring.every(point => Array.isArray(point) && point.length === 2 && point.every(coordinate => finite(coordinate, 0, 1)));
+    }));
+}
+
 function isSlide(value: unknown): value is Slide {
   if (!isRecord(value) || (value.name !== undefined && !hasText(value.name, 256)) || !hasText(value.id, 256) || !isBackground(value.background) || !Array.isArray(value.layers) || value.layers.length > 1000) return false;
+  if (value.section !== undefined && !hasText(value.section, 80)) return false;
   if (!finite(value.width, 1, 100_000) || !finite(value.height, 1, 100_000) || !finite(value.padding, 0, 100_000) || !finite(value.gap, 0, 100_000) || !finite(value.cornerRadius, 0, 100_000)) return false;
   if (!value.layers.every(isLayer) || !isRecord(value.watermark)) return false;
   return typeof value.watermark.enabled === "boolean" && finite(value.watermark.size, 0, 100_000)
@@ -170,6 +186,18 @@ function isSlide(value: unknown): value is Slide {
 export function isProjectDocument(value: unknown): value is Project {
   if (!isRecord(value) || !hasText(value.id, 256) || !hasText(value.name, 500) || !finite(value.updatedAt, 0, Number.MAX_SAFE_INTEGER)) return false;
   if (!Array.isArray(value.slides) || value.slides.length < 1 || value.slides.length > MAX_PROJECT_PAGES || !value.slides.every(isSlide)) return false;
+  if (value.fonts !== undefined && (!Array.isArray(value.fonts) || value.fonts.length > 64 ||
+    !value.fonts.every(font => isRecord(font) && hasText(font.family, 128) && hasText(font.assetId, 256)))) return false;
+  if (value.variableMode !== undefined && value.variableMode !== "default" && value.variableMode !== "alternate") return false;
+  if (value.variables !== undefined && (!Array.isArray(value.variables) || value.variables.length > 128 ||
+    !value.variables.every(variable => isRecord(variable) && hasText(variable.id, 256) && hasText(variable.name, 80) &&
+      (variable.kind === "color" ? [variable.default, variable.alternate].every(color => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color))
+        : variable.kind === "spacing" && finite(variable.default, 0, 10_000) && finite(variable.alternate, 0, 10_000))))) return false;
+  if (value.components !== undefined && (!Array.isArray(value.components) || value.components.length > 64 ||
+    !value.components.every(component => isRecord(component) && hasText(component.id, 256) && hasText(component.name, 80) &&
+      Array.isArray(component.variants) && component.variants.length <= 24 && component.variants.every(variant =>
+        isRecord(variant) && hasText(variant.id, 256) && hasText(variant.name, 80) && finite(variant.width, 1, 100_000) &&
+        finite(variant.height, 1, 100_000) && Array.isArray(variant.layers) && variant.layers.length <= 1000 && variant.layers.every(isLayer))))) return false;
   if (!isRecord(value.brand) || !hasText(value.brand.logoLight, 2_000_000) || !hasText(value.brand.logoDark, 2_000_000)
     || !hasText(value.brand.defaultFont, 128) || !Array.isArray(value.brand.palette) || value.brand.palette.length > 128
     || !value.brand.palette.every((color) => hasText(color, 32))

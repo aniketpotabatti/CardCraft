@@ -1,11 +1,21 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from "react";
 import { AppShell } from "./app/AppShell";
 import { createProject } from "./model/document";
 import { useEditorStore } from "./model/store";
 import { saveProject } from "./lib/idb";
+import { SharedReviewPage } from "./editor/panels/ReviewSharing";
 
 export default function App() {
-  return <AppErrorBoundary><AppShell /></AppErrorBoundary>;
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const readHash = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+  }, []);
+  const query = new URLSearchParams(hash.slice(1));
+  const id = query.get("review"), token = query.get("access");
+  return <AppErrorBoundary>{id && token && /^[\da-f]{32}$/.test(id)
+    ? <SharedReviewPage key={id + token} id={id} token={token} /> : <AppShell />}</AppErrorBoundary>;
 }
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {

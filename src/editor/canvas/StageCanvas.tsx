@@ -1,12 +1,13 @@
 import { bindEffectGroup } from "./effect-rendering";
 import type { Paint, ShapeLayer } from "../../model/types";
+import type { PrototypeTransition } from "../../model/types";
 import { gradientAxis, paintScene, shapePatternSource } from "./paint-rendering";
 import { usePaintMedia } from "./use-paint-media";
 import { paintsFor, type PaintSlot } from "../../model/paints";
 import { hasShadow } from "../../model/types";
 import { DrawingSurface, type StrokeStyle } from "./DrawingSurface";
 import { isDrawingTool, vectorPath } from "../../model/drawing";
-import { frameAncestors, frameClipPath, groupableLayers, isFrame, isGroup, orderedLayers, subtreeIds } from "../../model/frames";
+import { frameAncestors, frameClipPath, groupableLayers, isFrame, isGroup, maskCandidate, orderedLayers, subtreeIds } from "../../model/frames";
 import type Konva from "konva";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Group, Image as KonvaImage, Layer, Line, Path, Rect, Ellipse, Stage, Text, Transformer } from "react-konva";
@@ -47,7 +48,7 @@ function getTextHintColor(slide: Slide) {
   return (r * 0.299 + g * 0.587 + b * 0.114) > 0.62 ? "#334155" : "#F8FAFC";
 }
 
-export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
+export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle; onFollowPrototype?: (id: string, transition?: PrototypeTransition) => void }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const trRef = useRef<Konva.Transformer>(null);
@@ -88,6 +89,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   }, [isSpaceDown]);
 
   const project = useEditorStore((s) => s.project);
+  const loadedProjectFonts = useEditorStore(state => state.loadedProjectFonts);
   const slide = useEditorStore((s) => activeSlide(s));
   const renderLayers = useMemo(() => {
     const layers = slide?.layers ?? [];
@@ -437,8 +439,15 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   };
 
   const selectOrFollowPrototypeLink = (id: string, shift = false, deep = false) => {
-    const targetSlideId = slide?.layers.find((layer) => layer.id === id)?.prototypeTargetSlideId;
-    if (hideUi) { if (cleanView && targetSlideId) selectSlide(targetSlideId); return; }
+    const link = slide?.layers.find((layer) => layer.id === id);
+    const targetSlideId = link?.prototypeTargetSlideId;
+    if (hideUi) {
+      if (cleanView && targetSlideId && project.slides.some(page => page.id === targetSlideId)) {
+        if (onFollowPrototype) onFollowPrototype(targetSlideId, link.prototypeTransition);
+        else selectSlide(targetSlideId);
+      }
+      return;
+    }
     selectCanvasLayer(id, shift, deep);
   };
 
@@ -462,6 +471,9 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
   ] : [
     ...(groupableLayers(slide?.layers ?? [], contextMenu.ids).length ? [{
       label: "Group selection", icon: "group" as const, onSelect: () => useEditorStore.getState().groupLayers(contextMenu.ids),
+    }] : []),
+    ...(maskCandidate(slide?.layers ?? [], contextMenu.ids) ? [{
+      label: "Use bottom shape as mask", icon: "group" as const, onSelect: () => useEditorStore.getState().maskLayers(contextMenu.ids),
     }] : []),
     ...(slide?.layers.some(layer => contextMenu.ids.includes(layer.id) && (isGroup(layer) || layer.groupId)) ? [{
       label: "Ungroup", icon: "ungroup" as const, onSelect: () => useEditorStore.getState().ungroupLayers(contextMenu.ids),
@@ -670,7 +682,7 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
       </Fragment>
     );
     return editingId === layer.id ? null : (
-      <Group key={layer.id} globalCompositeOperation={blend ?? "source-over"}>
+      <Group key={layer.id + (loadedProjectFonts.includes(layer.fontFamily) ? "-loaded-font" : "")} globalCompositeOperation={blend ?? "source-over"}>
       {(sceneFunc ? [] : layer.additionalFills ?? []).filter((paint) => paint.visible).map((paint) => (
         <Text key={`${layer.id}-fill-${paint.id}`} x={layer.x + (layer.flipX ? layer.width : 0)} y={layer.y + (layer.flipY ? layer.fontSize * layer.lineHeight : 0)} scaleX={layer.flipX ? -1 : 1} scaleY={layer.flipY ? -1 : 1} width={layer.width} text={layer.uppercase ? layer.text.toUpperCase() : layer.text} fontFamily={layer.fontFamily} fontSize={layer.fontSize} fontStyle={`${layer.italic ? "italic " : ""}${layer.fontWeight}`} lineHeight={layer.lineHeight} letterSpacing={layer.letterSpacing} align={layer.align} fill={withAlpha(paint.color, paint.opacity)} opacity={layer.opacity} listening={false} />
       ))}
@@ -739,14 +751,15 @@ export function StageCanvas({ stroke }: { stroke: StrokeStyle }) {
       if (visited.has(layer.id)) return null;
       visited.add(layer.id);
       const frame = isFrame(layer) ? layer : undefined;
-      const effects = layer.effects ?? [];
+      const effects = frame?.isMask ? [] : layer.effects ?? [];
       const filtered = effects.some(effect => effect.visible && !effect.legacy);
       const clips = frameAncestors(layer, layersById).filter(parent => parent.clipContent);
       const clip = (content: ReactNode) => clips.reduceRight<ReactNode>((child, parent) =>
         <Group key={layer.id} name="artwork-clip" clipFunc={() => [frameClipPath(parent)]}>{child}</Group>, content);
       const artwork = <Group key={layer.id} name="artwork-layer" exportLayerId={layer.id}
         ref={frame ? undefined : node => bindEffectGroup(node, { effects, blend: layer.blendMode })}>
-        {renderArtwork(layer)}
+        {renderArtwork(frame?.isMask ? { ...frame, fillVisible: false, strokeVisible: false, fills: [], strokes: [],
+          additionalFills: [], shadow: 0, shadowEnabled: false } : layer)}
       </Group>;
       if (!frame) return clip(artwork);
       return clip(<Group key={layer.id} name="frame-stack" frameOwner={layer.id}

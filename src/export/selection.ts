@@ -128,6 +128,7 @@ function svgArtwork(slide: Slide, id: string, bounds: Bounds) {
   const layers = orderedLayers(slide.layers);
   const byId = new Map(layers.map(layer => [layer.id, layer]));
   const shapes = layers.map((layer, index) => {
+    if (layer.type === "shape" && layer.isMask) return "";
     if (!ids.has(layer.id) || !isShapeLayer(layer) || layer.visible === false) return "";
     const parents = frameAncestors(layer, byId);
     if (parents.some(parent => parent.visible === false)) return "";
@@ -190,7 +191,12 @@ function svgArtwork(slide: Slide, id: string, bounds: Bounds) {
     const art = `<g transform="${transform}">${shadow}<defs>${paintData.map(item => item.definition).join("")}</defs><g ${shadow ? `filter="url(#shadow${index})"` : ""}>${paintData.map(item => item.element).join("")}</g></g>`;
     return parents.filter(parent => parent.clipContent).reduce((content, parent, clip) => {
       const key = `clip${index}-${clip}`;
-      return `<defs><clipPath id="${key}"><rect width="${parent.width}" height="${parent.height}" rx="${parent.cornerRadius}" transform="${frameTransform(parent)}"/></clipPath></defs><g clip-path="url(#${key})">${content}</g>`;
+      const matrix = frameTransform(parent);
+      const path = parent.isMask ? vectorPath(parent) : undefined;
+      const outline = path ? `<path d="${path}" transform="${matrix}"/>` : parent.isMask && parent.shape === "ellipse"
+        ? `<ellipse cx="${parent.width / 2}" cy="${parent.height / 2}" rx="${parent.width / 2}" ry="${parent.height / 2}" transform="${matrix}"/>`
+        : `<rect width="${parent.width}" height="${parent.height}" rx="${parent.cornerRadius}" transform="${matrix}"/>`;
+      return `<defs><clipPath id="${key}">${outline}</clipPath></defs><g clip-path="url(#${key})">${content}</g>`;
     }, art);
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}">${shapes.join("")}</svg>`;

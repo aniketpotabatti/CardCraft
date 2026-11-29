@@ -1,7 +1,13 @@
 import type { Layer, ShapeLayer } from "./types";
+import { isOutline, vectorPath } from "./drawing";
 
 export const isFrame = (layer: Layer): layer is ShapeLayer => layer.type === "shape" && layer.isFrame === true;
 export const isGroup = (layer: Layer): layer is ShapeLayer => isFrame(layer) && layer.isGroup === true;
+
+export function maskCandidate(layers: Layer[], ids: string[]) {
+  const candidate = groupableLayers(layers, ids)[0];
+  return candidate?.type === "shape" && !candidate.isFrame && !isOutline(candidate.shape) ? candidate : undefined;
+}
 const height = (layer: Layer) => "height" in layer ? layer.height : layer.fontSize * layer.lineHeight;
 
 export function frameAncestors(layer: Layer, byId: Map<string, Layer>) {
@@ -45,6 +51,41 @@ export function groupableLayers(layers: Layer[], ids: string[]) {
     !frameAncestors(layer, byId).some(parent => parent.locked)) ? roots : [];
 }
 
+export function groupTransform(before: ShapeLayer, after: ShapeLayer) {
+  const sx = after.width / before.width;
+  const sy = after.height / before.height;
+  const scale = Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy;
+  const angle = after.rotation - before.rotation;
+  const radians = angle * Math.PI / 180;
+  const cosine = Math.cos(radians) * scale;
+  const sine = Math.sin(radians) * scale;
+  const centered = before.isMask && before.shape === "ellipse";
+  const fromX = before.x + (centered ? before.width / 2 : 0);
+  const fromY = before.y + (centered ? before.height / 2 : 0);
+  const toX = after.x + (centered ? before.width * scale / 2 : 0);
+  const toY = after.y + (centered ? before.height * scale / 2 : 0);
+  return {
+    scale,
+    apply(layer: Layer): Layer {
+      const ellipse = layer.type === "shape" && layer.shape === "ellipse";
+      const ox = layer.width * (ellipse ? 0.5 : layer.flipX ? 1 : 0);
+      const oy = ("height" in layer ? layer.height : layer.fontSize * layer.lineHeight) *
+        (ellipse ? 0.5 : layer.flipY ? 1 : 0);
+      const x = layer.x + ox - fromX;
+      const y = layer.y + oy - fromY;
+      const position = {
+        x: toX + x * cosine - y * sine - ox * scale,
+        y: toY + x * sine + y * cosine - oy * scale,
+        width: layer.width * scale,
+        rotation: layer.rotation + angle,
+      };
+      return layer.type === "text"
+        ? { ...layer, ...position, fontSize: layer.fontSize * scale, letterSpacing: layer.letterSpacing * scale }
+        : { ...layer, ...position, height: layer.height * scale, cornerRadius: layer.cornerRadius * scale };
+    },
+  };
+}
+
 export function orderedLayers(layers: Layer[], frontFirst = false) {
   const children = new Map<string | undefined, Layer[]>();
   for (const layer of frontFirst ? [...layers].reverse() : layers) {
@@ -63,14 +104,22 @@ export function orderedLayers(layers: Layer[], frontFirst = false) {
 }
 
 export function frameTransform(frame: ShapeLayer) {
+  if (frame.isMask && frame.shape === "ellipse") {
+    return new DOMMatrix().translate(frame.x + frame.width / 2, frame.y + frame.height / 2)
+      .rotate(frame.rotation).scale(frame.flipX ? -1 : 1, frame.flipY ? -1 : 1)
+      .translate(-frame.width / 2, -frame.height / 2);
+  }
   const x = frame.x + (frame.flipX ? frame.width : 0);
   const y = frame.y + (frame.flipY ? frame.height : 0);
   return new DOMMatrix().translate(x, y).rotate(frame.rotation).scale(frame.flipX ? -1 : 1, frame.flipY ? -1 : 1);
 }
 
 export function frameClipPath(frame: ShapeLayer) {
-  const local = new Path2D();
-  local.roundRect(0, 0, frame.width, frame.height, Math.max(0, frame.cornerRadius));
+  const outline = frame.isMask ? vectorPath(frame) : undefined;
+  const local = new Path2D(outline);
+  if (frame.isMask && frame.shape === "ellipse") {
+    local.ellipse(frame.width / 2, frame.height / 2, frame.width / 2, frame.height / 2, 0, 0, Math.PI * 2);
+  } else if (!outline) local.roundRect(0, 0, frame.width, frame.height, Math.max(0, frame.cornerRadius));
   const path = new Path2D();
   path.addPath(local, frameTransform(frame));
   return path;

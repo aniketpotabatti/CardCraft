@@ -36,6 +36,10 @@ export function writeSharedProject(root: Y.Map<unknown>, project: Project) {
       id: project.id,
       name: project.name,
       brand: project.brand,
+      fonts: project.fonts,
+      components: project.components,
+      variables: project.variables,
+      variableMode: project.variableMode,
       updatedAt: project.updatedAt,
     }, ["comments", "slides", "slide-order", "room-owner", "shared-brand-locked", "shared-brand-kits", "shared-assets"]);
     const comments = ensureMap(root, "comments");
@@ -91,6 +95,10 @@ export function readSharedProject(root: Y.Map<unknown>): Project | undefined {
   const comments = commentMap instanceof Y.Map
     ? Array.from(commentMap.values()).filter(value => value instanceof Y.Map).map(value => value.toJSON() as DesignComment)
     : undefined;
-  return { id, name, comments, brand: structuredClone(brand) as Project["brand"], updatedAt: Number(root.get("updatedAt") ?? Date.now()), slides };
+  return { id, name, comments, brand: structuredClone(brand) as Project["brand"], updatedAt: Number(root.get("updatedAt") ?? Date.now()), slides,
+    fonts: structuredClone(root.get("fonts")) as Project["fonts"],
+    components: structuredClone(root.get("components")) as Project["components"],
+    variables: structuredClone(root.get("variables")) as Project["variables"],
+    variableMode: root.get("variableMode") as Project["variableMode"] };
 }
 

@@ -8,7 +8,9 @@ import { beginSliderDrag, applySliderChange } from "../../model/slider-history";
 import { effectsFor } from "../../model/effects";
 import { EffectControls } from "./EffectControls";
 import { pageName, layerName } from "../../model/names";
-import { frameAncestors, groupableLayers, isGroup } from "../../model/frames";
+import { frameAncestors, groupableLayers, isGroup, maskCandidate } from "../../model/frames";
+import { booleanOperands, shapeOperations } from "../../model/boolean-shapes";
+import type { PrototypeTransition } from "../../model/types";
 import { primitives, isInk } from "../../model/drawing";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -183,6 +185,8 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
   const [pagePopover, setPagePopover] = useState<HTMLButtonElement | null>(null);
 
   const layer = layers.length === 1 ? layers[0] : undefined;
+  const linkedComponent = layer?.type === "shape" && layer.componentLink
+    ? project.components?.find(item => item.id === layer.componentLink?.id) : undefined;
   const isMultiSelect = layers.length > 1;
   const isCanvasMode = layers.length === 0;
 
@@ -662,6 +666,8 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
         {layer && (
           <div className="flex items-center gap-1">
             {isGroup(layer) && <Button variant="ghost" className="h-7 px-1.5 text-[10px]" disabled={layer.locked} onClick={() => ungroupLayers([layer.id])}>Ungroup</Button>}
+            {layer.type === "shape" && layer.isMask && <Button variant="ghost" className="h-7 px-1.5 text-[10px]" disabled={layer.locked}
+              onClick={() => useEditorStore.getState().releaseMask(layer.id)}>Release mask</Button>}
             <button
               type="button"
               onClick={() => copyLayerStyle(layer)}
@@ -702,6 +708,40 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
           <Trash2 className="size-3.5" />
         </button>
       </div>
+      {layer && isGroup(layer) && !layer.locked && <div className="grid gap-1.5 px-3">
+        {linkedComponent && layer.componentLink ? <>
+          <Field label="Component variant">
+            <select className={control} value={layer.componentLink.variantId}
+              onChange={event => useEditorStore.getState().switchComponentVariant(layer.id, event.target.value)}>
+              {linkedComponent.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.name}</option>)}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-1">
+            <Button className="h-auto min-h-8 whitespace-normal px-1 text-[10px]" onClick={() => useEditorStore.getState().publishComponent(layer.id)}>Publish changes</Button>
+            <Button className="h-auto min-h-8 whitespace-normal px-1 text-[10px]" onClick={() => {
+              const name = window.prompt("Name the new variant");
+              if (name?.trim()) useEditorStore.getState().publishComponent(layer.id, undefined, name);
+            }}>Save as variant</Button>
+          </div>
+        </> : <Button className="h-8 text-xs" onClick={() => {
+          const name = window.prompt("Name the linked component", layerName(layer));
+          if (name?.trim()) useEditorStore.getState().publishComponent(layer.id, name);
+        }}>Create linked component</Button>}
+      </div>}
+      {Boolean(project.variables?.length) && (isCanvasMode || (layer && layer.type !== "image" && !layer.locked)) && <div className="grid gap-2 px-3">
+        {(isCanvasMode ? ["fill", "gap"] as const : ["fill"] as const).map(field => {
+          const options = (project.variables ?? []).filter(variable => variable.kind === (field === "fill" ? "color" : "spacing"));
+          if (!options.length) return null;
+          const value = field === "gap" ? slide.gapVariableId : (layer ?? slide).fillVariableId;
+          return <Field label={field === "gap" ? "Page gap variable" : isCanvasMode ? "Page fill variable" : "Layer fill variable"} key={field}>
+            <select className={control} value={value ?? ""} onChange={event =>
+              useEditorStore.getState().bindDesignVariable(field, event.target.value, layer?.id)}>
+              <option value="">No variable</option>
+              {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </Field>;
+        })}
+      </div>}
 
       {!isMultiSelect && <div className="grid gap-2 border-b border-[var(--border-base)] px-3 pb-2">
         {layer && <nav aria-label="Selection path" className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--text-secondary)]">
@@ -731,6 +771,15 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
           {section(
             "Frame",
             <div className="grid gap-2">
+              <Field label="Page section">
+                <Input key={`${slide.id}:${slide.section ?? ""}`} defaultValue={slide.section ?? ""}
+                  list="project-page-sections" placeholder="Unsectioned" maxLength={80}
+                  onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                  onBlur={event => useEditorStore.getState().setPageSection(slide.id, event.currentTarget.value)} />
+              </Field>
+              <datalist id="project-page-sections">
+                {[...new Set(project.slides.flatMap(page => page.section ? [page.section] : []))].map(name => <option key={name} value={name} />)}
+              </datalist>
               <div className="grid grid-cols-[1fr_auto] items-center gap-2">
                 <select
                   className={control}
@@ -1069,6 +1118,15 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
                 <Button variant="default" className="justify-center h-8 text-xs" disabled={!groupableLayers(slide.layers, layers.map(item => item.id)).length} onClick={() => groupLayers(layers.map((item) => item.id))}>
                   Group selection
                 </Button>
+                {maskCandidate(slide.layers, layers.map(item => item.id)) && <Button className="h-8 text-xs"
+                  onClick={() => useEditorStore.getState().maskLayers(layers.map(item => item.id))}>Use bottom shape as mask</Button>}
+                {booleanOperands(slide.layers, layers.map(item => item.id)).length > 0 && <div className="col-span-full grid grid-cols-2 gap-1">
+                  {shapeOperations.map(([operation, label]) => <Button key={operation} className="h-auto min-h-8 whitespace-normal px-1 text-[10px]"
+                    onClick={() => {
+                      const changed = useEditorStore.getState().combineSelectedShapes(layers.map(item => item.id), operation);
+                      if (!changed) setExportMessage("This operation produced no usable shape.");
+                    }}>{label}</Button>)}
+                </div>}
                 <Button
                   variant="default"
                   className="justify-center h-8 text-xs"
@@ -1322,7 +1380,7 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
                       <SelectBox
                         value={layer.fontFamily}
                         onChange={(fontFamily) => patchLayer({ fontFamily })}
-                        options={FONTS.map((font) => ({ id: font.id, label: font.label }))}
+                        options={[...FONTS, ...(project.fonts ?? []).map(font => ({ id: font.family, label: font.family }))]}
                       />
                     </Field>
                     <Field label="Weight">
@@ -1566,6 +1624,22 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
                     })),
                 ]}
               />
+              {layer.prototypeTargetSlideId && (() => {
+                const transition = layer.prototypeTransition ?? { type: "instant", duration: 240, easing: "ease-out" };
+                const update = (patch: Partial<PrototypeTransition>) => updateLayer(layer.id, { prototypeTransition: { ...transition, ...patch } });
+                return <>
+                  <Field label="Transition"><select className={control} value={transition.type} onChange={event => update({ type: event.target.value as PrototypeTransition["type"] })}>
+                    <option value="instant">Instant</option><option value="fade">Fade</option><option value="slide">Slide in</option>
+                  </select></Field>
+                  {transition.type !== "instant" && <div className="grid grid-cols-2 gap-2">
+                    <Field label="Duration (ms)"><Input type="number" min={80} max={1200} key={transition.duration} defaultValue={transition.duration}
+                      onBlur={event => update({ duration: Math.max(80, Math.min(1200, Number(event.currentTarget.value) || 240)) })} /></Field>
+                    <Field label="Easing"><select className={control} value={transition.easing} onChange={event => update({ easing: event.target.value as PrototypeTransition["easing"] })}>
+                      <option value="ease-out">Ease out</option><option value="ease-in-out">Ease in-out</option><option value="linear">Linear</option>
+                    </select></Field>
+                  </div>}
+                </>;
+              })()}
             </div>
           )}
         </>

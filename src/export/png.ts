@@ -94,11 +94,12 @@ export async function collectSlideBlobs(
   onProgress?: (index: number, total: number) => void,
   format: "image/png" | "image/webp" = "image/png",
   onBlob?: (blob: Blob, index: number, slide: Slide) => Promise<void> | void,
+  pageIds?: ReadonlySet<string>,
 ): Promise<{ blobs: Blob[]; clamped: boolean }> {
   const stage = getStudioStage();
   if (!stage) throw new Error("Canvas is not ready");
   const store = useEditorStore.getState();
-  const { slides } = store.project;
+  const slides = pageIds ? store.project.slides.filter(page => pageIds.has(page.id)) : store.project.slides;
   const original = store.selectedSlideId;
   const previousCleanView = store.cleanView;
   const blobs: Blob[] = [];

@@ -1,6 +1,6 @@
 import { remapPaintSources } from "./paints";
 import { continuesSliderDrag } from "./slider-history";
-import { addToFrameTree, groupableLayers, isGroup, subtreeIds, orderedLayers } from "./frames";
+import { addToFrameTree, groupableLayers, groupTransform, isGroup, maskCandidate, subtreeIds, orderedLayers } from "./frames";
 import { isOutline, type DrawingTool } from "./drawing";
 import type { ShapeLayer, StrokeStyle } from "./types";
 import { temporal } from "zundo";
@@ -22,6 +22,11 @@ import {
   syncCounters,
 } from "./document";
 import { STARTER_TEMPLATES } from "./templates";
+import { textReplacements } from "./project-text";
+import { booleanOperands, combineShapes, shapeOperations, type ShapeOperation } from "./boolean-shapes";
+import { collectComponentVariant, linkedRoot, updateComponentInstance } from "./linked-components";
+import { applyDesignVariables } from "./design-variables";
+import type { DesignVariable } from "./types";
 import { assetSource, type UnsplashAttribution } from "../lib/asset-source";
 import { aspectById } from "./presets";
 import { imageSlots, textSlots } from "./layouts";
@@ -56,6 +61,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<TimeoutR
 }
 
 export interface AssetInfo {
+  isFont?: boolean;
   unsplash?: UnsplashAttribution;
   url: string;
   name?: string;
@@ -76,6 +82,8 @@ interface EditorState {
   hydrationWarning: string | null;
   hydrationAbandoned: boolean;
   assets: Record<string, AssetInfo>;
+  loadedProjectFonts: string[];
+  setLoadedProjectFonts: (families: string[]) => void;
   resolvedTone: "light" | "dark";
   hintDismissed: boolean;
   exporting: boolean;
@@ -107,6 +115,17 @@ interface EditorActions {
   deleteSlide: (id: string) => void;
   reorderSlides: (from: number, to: number) => void;
   updateSlide: (patch: Partial<Slide>) => void;
+  setPageSection: (id: string, name: string) => void;
+  appendGeneratedPages: (pages: Slide[]) => void;
+  addProjectFont: (font: { family: string; assetId: string }) => void;
+  saveDesignVariable: (variable: DesignVariable) => void;
+  setVariableMode: (mode: "default" | "alternate") => void;
+  bindDesignVariable: (field: "fill" | "gap", variableId: string, layerId?: string) => void;
+  publishComponent: (rootId: string, name?: string, variantName?: string) => void;
+  insertLinkedComponent: (componentId: string, variantId: string) => void;
+  switchComponentVariant: (rootId: string, variantId: string) => void;
+  relinkImageAsset: (previousId: string, replacementId: string) => void;
+  replaceProjectText: (pageIds: ReadonlySet<string>, search: string, replacement: string, matchCase: boolean) => void;
   setAspect: (aspect: AspectId) => void;
   resizeSlide: (width: number, height: number) => void;
   activeTool: FigmaTool;
@@ -130,6 +149,9 @@ interface EditorActions {
   duplicateLayer: (id: string | string[]) => void;
   placeLayers: (layers: Layer[]) => void;
   groupLayers: (ids: string[]) => void;
+  maskLayers: (ids: string[]) => void;
+  combineSelectedShapes: (ids: string[], operation: ShapeOperation) => boolean;
+  releaseMask: (id: string) => void;
   ungroupLayers: (ids: string[]) => void;
   toggleShortcuts: () => void;
   setSnapToGrid: (enabled: boolean) => void;
@@ -239,15 +261,36 @@ function reconcileFramePositions(previous: Slide, next: Slide): Slide {
   if (!next.layers.some(layer => layer.parentId)) return next;
   const old = new Map(previous.layers.map(layer => [layer.id, layer]));
   const current = new Map(next.layers.map(layer => [layer.id, layer]));
+  const transforms = new Map<string, ReturnType<typeof groupTransform>>();
   for (const layer of orderedLayers(next.layers)) {
-    if (!layer.parentId) continue;
-    const parent = current.get(layer.parentId), before = old.get(layer.parentId), original = old.get(layer.id);
-    if (!original || parent?.type !== "shape" || before?.type !== "shape" || original.parentId !== layer.parentId) continue;
-    const local = { ...layer, parentId: undefined, x: layer.x - before.x, y: layer.y - before.y };
-    const [resized] = applyConstraintsToLayers({ ...next, width: before.width, height: before.height, layers: [local] }, parent.width, parent.height);
-    current.set(layer.id, { ...resized, parentId: parent.id,
-      x: layer.x === original.x ? parent.x + resized.x : layer.x,
-      y: layer.y === original.y ? parent.y + resized.y : layer.y });
+    const original = old.get(layer.id);
+    if (!original) continue;
+    const parent = layer.parentId ? current.get(layer.parentId) : undefined;
+    const before = layer.parentId ? old.get(layer.parentId) : undefined;
+    const inherited = layer.parentId && original.parentId === layer.parentId ? transforms.get(layer.parentId) : undefined;
+    let updated = layer;
+    if (inherited) {
+      const transformed = inherited.apply(layer);
+      updated = { ...transformed,
+        x: layer.x === original.x ? transformed.x : layer.x,
+        y: layer.y === original.y ? transformed.y : layer.y };
+      transforms.set(layer.id, inherited);
+    } else if (parent?.type === "shape" && before?.type === "shape" && original.parentId === layer.parentId) {
+      const local = { ...layer, parentId: undefined, x: layer.x - before.x, y: layer.y - before.y };
+      const [resized] = applyConstraintsToLayers({ ...next, width: before.width, height: before.height, layers: [local] }, parent.width, parent.height);
+      updated = { ...resized, parentId: parent.id,
+        x: layer.x === original.x ? parent.x + resized.x : layer.x,
+        y: layer.y === original.y ? parent.y + resized.y : layer.y };
+    }
+    if (!inherited && isShapeLayer(updated) && isShapeLayer(original) && (updated.isGroup || updated.isMask) &&
+        (original.isGroup || original.isMask)) {
+      const transform = groupTransform(original, updated);
+      updated = { ...updated, width: original.width * transform.scale, height: original.height * transform.scale };
+      if (updated.x !== original.x || updated.y !== original.y || updated.rotation !== original.rotation || transform.scale !== 1) {
+        transforms.set(layer.id, transform);
+      }
+    }
+    current.set(layer.id, updated);
   }
   for (const frame of orderedLayers(next.layers)) {
     if (frame.type !== "shape" || !frame.isFrame || !frame.autoLayout) continue;
@@ -294,6 +337,8 @@ export const useEditorStore = create<Store>()(
       hydrationWarning: null,
       hydrationAbandoned: false,
       assets: {},
+      loadedProjectFonts: [],
+      setLoadedProjectFonts: loadedProjectFonts => set({ loadedProjectFonts }),
       resolvedTone: "light",
       hintDismissed: readStoredValue("card-studio:hint") === "1",
       exporting: false,
@@ -411,6 +456,141 @@ export const useEditorStore = create<Store>()(
         set({ hintDismissed: true });
       },
       selectSlide: (id) => set({ selectedSlideId: id, selectedLayerIds: [] }),
+      setPageSection: (id, name) => set(state => {
+        const page = state.project.slides.find(slide => slide.id === id);
+        const section = name.trim().slice(0, 80) || undefined;
+        if (!page || page.section === section) return state;
+        const slides = state.project.slides.filter(slide => slide.id !== id);
+        const last = slides.findLastIndex(slide => slide.section === section);
+        slides.splice(last === -1 ? slides.length : last + 1, 0, { ...page, section });
+        return { project: syncCounters({ ...state.project, slides, updatedAt: Date.now() }) };
+      }),
+      appendGeneratedPages: pages => set(state => {
+        if (!pages.length || pages.length + state.project.slides.length > MAX_PROJECT_PAGES) return state;
+        return { selectedSlideId: pages[0].id, selectedLayerIds: [], project: syncCounters({
+          ...state.project, slides: [...state.project.slides, ...pages], updatedAt: Date.now(),
+        }) };
+      }),
+      addProjectFont: font => set(state => {
+        const fonts = state.project.fonts ?? [];
+        if (fonts.length >= 64 || fonts.some(item => item.family.toLowerCase() === font.family.toLowerCase())) return state;
+        return { project: { ...state.project, fonts: [...fonts, font], updatedAt: Date.now() } };
+      }),
+      saveDesignVariable: variable => set(state => {
+        const variables = state.project.variables ?? [];
+        if (variables.length >= 128 && !variables.some(item => item.id === variable.id)) return state;
+        return { project: applyDesignVariables({ ...state.project, variables: [...variables.filter(item => item.id !== variable.id), variable], updatedAt: Date.now() }) };
+      }),
+      setVariableMode: mode => set(state => ({ project: applyDesignVariables({
+        ...state.project, updatedAt: Date.now(), variableMode: mode,
+      }) })),
+      bindDesignVariable: (field, variableId, layerId) => set(state => {
+        const variable = state.project.variables?.find(item => item.id === variableId);
+        if (variableId && (!variable || variable.kind !== (field === "fill" ? "color" : "spacing"))) return state;
+        if (layerId && field !== "fill") return state;
+        const key = field === "fill" ? "fillVariableId" : "gapVariableId";
+        const value = variableId || undefined;
+        return { project: applyDesignVariables(patchActiveSlide(state.project, state.selectedSlideId, slide => {
+          if (!layerId) return { ...slide, [key]: value };
+          return { ...slide, layers: slide.layers.map(layer => layer.id === layerId && !layer.locked ? { ...layer, [key]: value } : layer) };
+        })) };
+      }),
+      publishComponent: (rootId, name, variantName) => set(state => {
+        const selected = activeSlide(state);
+        const root = selected?.layers.find(layer => layer.id === rootId);
+        if (!selected || !root || !isGroup(root) || root.locked) return state;
+        const collection = state.project.components ?? [];
+        const existing = collection.find(item => item.id === root.componentLink?.id);
+        const prior = existing?.variants.find(item => item.id === root.componentLink?.variantId);
+        if (!existing && (!name?.trim() || collection.length >= 64)) return state;
+        if (variantName && (!existing || !variantName.trim() || existing.variants.length >= 24 ||
+          existing.variants.some(item => item.name.toLowerCase() === variantName.trim().toLowerCase()))) return state;
+        const id = existing?.id ?? nanoid();
+        const variant = collectComponentVariant(selected, root, variantName ? nanoid() : prior?.id ?? nanoid(),
+          variantName?.trim().slice(0, 80) || prior?.name || "Default");
+        if (!variant.layers.length || variant.layers.length > 1000) return state;
+        const component = { id, name: existing?.name ?? name!.trim().slice(0, 80),
+          variants: prior && !variantName ? existing!.variants.map(item => item.id === prior.id ? variant : item) : [...(existing?.variants ?? []), variant] };
+        const slides = state.project.slides.map(page => {
+          let updated = page;
+          if (page.id === selected.id) {
+            const ids = subtreeIds(page.layers, [rootId]);
+            updated = { ...page, layers: page.layers.map(layer => layer.id === rootId
+              ? { ...layer, componentLink: { id, variantId: variant.id } }
+              : ids.has(layer.id) ? { ...layer, componentPartId: layer.componentPartId ?? layer.id } : layer) };
+          }
+          if (prior && !variantName) for (const layer of page.layers) {
+            const instance = linkedRoot(layer);
+            if (instance?.id !== rootId && instance?.componentLink?.id === id && instance.componentLink.variantId === prior.id) {
+              updated = updateComponentInstance(updated, instance, prior, variant);
+            }
+          }
+          return updated;
+        });
+        const components = existing ? collection.map(item => item.id === id ? component : item) : [...collection, component];
+        return { project: { ...state.project, components, slides, updatedAt: Date.now() } };
+      }),
+      insertLinkedComponent: (componentId, variantId) => set(state => {
+        const page = activeSlide(state);
+        const component = state.project.components?.find(item => item.id === componentId);
+        const variant = component?.variants.find(item => item.id === variantId);
+        if (!page || !component || !variant || page.layers.length + variant.layers.length + 1 > 1000) return state;
+        const root: ShapeLayer = {
+          id: nanoid(), type: "shape", shape: "rect", isFrame: true, isGroup: true,
+          name: component.name, componentLink: { id: componentId, variantId }, fill: "#ffffff", fillOpacity: 0, cornerRadius: 0,
+          x: (page.width - variant.width) / 2, y: (page.height - variant.height) / 2,
+          width: variant.width, height: variant.height, rotation: 0,
+        };
+        const slides = state.project.slides.map(slide => slide.id === page.id
+          ? updateComponentInstance({ ...page, layers: [...page.layers, root] }, root, undefined, variant) : slide);
+        return { selectedLayerIds: [root.id], project: { ...state.project, slides, updatedAt: Date.now() } };
+      }),
+      switchComponentVariant: (rootId, variantId) => set(state => {
+        const page = activeSlide(state);
+        const root = linkedRoot(page?.layers.find(layer => layer.id === rootId));
+        const component = state.project.components?.find(item => item.id === root?.componentLink?.id);
+        const prior = component?.variants.find(item => item.id === root?.componentLink?.variantId);
+        const next = component?.variants.find(item => item.id === variantId);
+        if (!page || !root || !prior || !next || next === prior || root.locked) return state;
+        return { project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(slide =>
+          slide.id === page.id ? updateComponentInstance(page, root, prior, next) : slide) } };
+      }),
+      relinkImageAsset: (previousId, replacementId) => set(state => {
+        if (previousId === replacementId || !state.assets[replacementId] || state.assets[replacementId].isFont) return state;
+        const updatePaints = (paints: Slide["fills"]) => paints?.map(paint => ({
+          ...paint,
+          ...(paint.assetId === previousId && paint.kind !== "video" ? { assetId: replacementId } : {}),
+          ...(paint.posterId === previousId ? { posterId: replacementId } : {}),
+        }));
+        const slides = state.project.slides.map(page => ({
+          ...page,
+          background: page.background.kind === "image" && page.background.assetId === previousId
+            ? { ...page.background, assetId: replacementId } : page.background,
+          fills: updatePaints(page.fills), strokes: updatePaints(page.strokes),
+          layers: page.layers.map(layer => ({
+            ...layer, fills: updatePaints(layer.fills), strokes: updatePaints(layer.strokes),
+            ...(layer.type === "image" && layer.assetId === previousId ? { assetId: replacementId } : {}),
+          })),
+        }));
+        return { project: { ...state.project, slides, updatedAt: Date.now() } };
+      }),
+      replaceProjectText: (pageIds, search, replacement, matchCase) => set(state => {
+        const changes = textReplacements(state.project.slides, pageIds, search, replacement, matchCase);
+        if (!changes.length || changes.some(item => item.text.length > 100_000)) return state;
+        const byPage = new Map<string, Map<string, string>>();
+        for (const item of changes) {
+          if (!byPage.has(item.pageId)) byPage.set(item.pageId, new Map());
+          byPage.get(item.pageId)!.set(item.id, item.text);
+        }
+        const slides = state.project.slides.map(page => {
+          const replacements = byPage.get(page.id);
+          if (!replacements) return page;
+          const layers = page.layers.map(layer => layer.type === "text" && replacements.has(layer.id)
+            ? { ...layer, text: replacements.get(layer.id)! } : layer);
+          return reconcileFramePositions(page, applySlideAutoLayout({ ...page, layers }));
+        });
+        return { project: { ...state.project, slides, updatedAt: Date.now() } };
+      }),
       selectLayer: (id) => set({ selectedLayerIds: id ? [id] : [] }),
       selectLayers: (ids) => set({ selectedLayerIds: [...new Set(ids)] }),
 
@@ -848,6 +1028,45 @@ export const useEditorStore = create<Store>()(
         };
       }),
 
+      combineSelectedShapes: (ids, operation) => {
+        const state = get();
+        const slide = activeSlide(state);
+        if (!slide) return false;
+        const operands = booleanOperands(slide.layers, ids);
+        if (!operands.length) return false;
+        const geometry = combineShapes(operands, operation);
+        if (!geometry) return false;
+        const id = nanoid();
+        const shape: ShapeLayer = { ...operands[0], ...geometry, id, shape: "polygon",
+          name: shapeOperations.find(([kind]) => kind === operation)?.[1], rotation: 0,
+          flipX: false, flipY: false, points: undefined, cornerRadius: 0 };
+        const used = new Set(operands.map(item => item.id));
+        const last = operands.at(-1)?.id;
+        set({ selectedLayerIds: [id], project: patchActiveSlide(state.project, slide.id, page => ({
+          ...page, layers: page.layers.flatMap(item => item.id === last ? [shape] : used.has(item.id) ? [] : [item]),
+        })) });
+        return true;
+      },
+      maskLayers: ids => set(state => {
+        const slide = activeSlide(state);
+        const mask = slide && maskCandidate(slide.layers, ids);
+        if (!slide || !mask) return state;
+        const roots = new Set(groupableLayers(slide.layers, ids).map(layer => layer.id));
+        const layers = slide.layers.map(layer => layer.id === mask.id
+          ? { ...mask, isFrame: true, isMask: true, clipContent: true }
+          : roots.has(layer.id) ? { ...layer, parentId: mask.id } : layer);
+        return { selectedLayerIds: [mask.id],
+          project: patchActiveSlide(state.project, slide.id, page => ({ ...page, layers })) };
+      }),
+      releaseMask: id => set(state => {
+        const slide = activeSlide(state);
+        const mask = slide?.layers.find(layer => layer.id === id);
+        if (!slide || !mask || mask.type !== "shape" || !mask.isMask || mask.locked) return state;
+        const layers = orderedLayers(slide.layers).map(layer => layer.id === id
+          ? { ...mask, isFrame: undefined, isMask: undefined, clipContent: undefined }
+          : layer.parentId === id ? { ...layer, parentId: mask.parentId } : layer);
+        return { project: patchActiveSlide(state.project, slide.id, page => ({ ...page, layers })) };
+      }),
       groupLayers: (ids) => set((state) => {
         const slide = activeSlide(state);
         if (!slide) return state;

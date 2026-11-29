@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 import { loadEnv, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import { unsplashMiddleware } from "./unsplash-server.ts";
+import { reviewMiddleware } from "./review-server.ts";
+import { resolve } from "node:path";
 
 function stockPhotos(accessKey?: string): Plugin {
   const middleware = unsplashMiddleware(accessKey);
@@ -14,9 +16,25 @@ function stockPhotos(accessKey?: string): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => ({
+function reviewSharing(key?: string, directory?: string): Plugin {
+  const middleware = reviewMiddleware(key, directory);
+  return {
+    name: "cardcraft-reviews",
+    configureServer(server) { server.middlewares.use(middleware); },
+    configurePreviewServer(server) { server.middlewares.use(middleware); },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  const reviewEnvironment = loadEnv(mode, process.cwd(), "CARDCRAFT_REVIEW_");
+  const reviewDirectory = resolve(reviewEnvironment.CARDCRAFT_REVIEW_DIR || ".cardcraft-reviews").replaceAll("\\", "/");
+  return {
+  server: {
+    fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.cardcraft-reviews/**", `${reviewDirectory}/**`] },
+  },
   plugins: [
     stockPhotos(loadEnv(mode, process.cwd(), "UNSPLASH_").UNSPLASH_ACCESS_KEY),
+    reviewSharing(reviewEnvironment.CARDCRAFT_REVIEW_PUBLISH_KEY, reviewDirectory),
     react(),
     tailwindcss(),
     VitePWA({
@@ -46,6 +64,7 @@ export default defineConfig(({ mode }) => ({
   ],
   test: {
     environment: "node",
-    include: ["src/tests/**/*.test.ts", "unsplash-server.test.ts"],
+    include: ["src/tests/**/*.test.ts", "unsplash-server.test.ts", "review-server.test.ts"],
   },
-}));
+  };
+});
