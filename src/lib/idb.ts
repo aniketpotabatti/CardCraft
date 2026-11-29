@@ -36,7 +36,7 @@ export function projectAssetIds(project: Project): string[] {
       if (layer.videoAssetId) ids.add(layer.videoAssetId);
     }
   };
-  for (const slide of project.slides) {
+  for (const slide of [...project.slides, ...(project.deletedPages ?? []).map(item => item.page)]) {
     if (slide.background.kind === "image") ids.add(slide.background.assetId);
     for (const owner of [slide, ...slide.layers]) for (const paint of [...(owner.fills ?? []), ...(owner.strokes ?? [])]) {
       if (paint.assetId) ids.add(paint.assetId);

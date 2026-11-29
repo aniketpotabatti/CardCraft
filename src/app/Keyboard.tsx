@@ -1,16 +1,67 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { exportActivePng } from "../export/png";
 import { ingestImage } from "../lib/image-ingest";
-import { activeLayers, useEditorStore } from "../model/store";
+import { activeLayers, activeSlide, useEditorStore } from "../model/store";
+import { layerIsLocked, selectableLayerRoots, subtreeIds } from "../model/frames";
+import { isLayer } from "../model/validation";
+import type { Layer } from "../model/types";
 
 import { matchesShortcut } from "./shortcuts";
 
+const layerClipboardType = "application/x-cardcraft-layers";
+type LayerClipboard = { projectId: string; layers: Layer[] };
+const isTyping = (target: EventTarget | null) => target instanceof HTMLElement &&
+  Boolean(target.isContentEditable || target.closest("input,textarea,select,[contenteditable=true]"));
+
 export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() => void) | undefined> }) {
+  const clipboard = useRef<LayerClipboard | undefined>(undefined);
   useEffect(() => {
+    const pasteLayers = (payload: LayerClipboard, inPlace: boolean) => {
+      const state = useEditorStore.getState();
+      const needs = payload.layers.flatMap(layer => [
+        ...(layer.type === "image" ? [layer.assetId, layer.videoAssetId] : []),
+        ...[...(layer.fills ?? []), ...(layer.strokes ?? [])].flatMap(paint => [paint.assetId, paint.posterId]),
+      ]);
+      if (needs.some(id => id && !state.assets[id])) return;
+      state.placeLayers(payload.layers, inPlace, state.project.id !== payload.projectId);
+    };
+    const copy = (event: ClipboardEvent) => {
+      if (isTyping(event.target) || !event.clipboardData || document.querySelector('[role="dialog"][data-state="open"],[role="menu"]')) return;
+      const state = useEditorStore.getState();
+      const page = activeSlide(state);
+      if (!page || state.cleanView || !state.selectedLayerIds.length) return;
+      const byId = new Map(page.layers.map(layer => [layer.id, layer]));
+      const roots = state.selectedLayerIds.filter(id => {
+        const layer = byId.get(id);
+        if (!layer) return false;
+        return event.type !== "cut" || (!layerIsLocked(layer, byId) && ![...subtreeIds(page.layers, [id])].some(child => byId.get(child)?.locked));
+      });
+      const ids = subtreeIds(page.layers, roots);
+      const layers = page.layers.filter(layer => ids.has(layer.id));
+      if (!layers.length) return;
+      const payload = { projectId: state.project.id, layers: structuredClone(layers) };
+      clipboard.current = payload;
+      event.clipboardData.setData(layerClipboardType, JSON.stringify(payload));
+      event.preventDefault();
+      if (event.type === "cut") state.deleteLayer(roots);
+    };
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (event.defaultPrevented || document.querySelector('[role="dialog"][data-state="open"]') || useEditorStore.getState().cleanView) return;
       const typing = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
+      if (!typing && !target?.closest('[role="menu"]') && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (event.key.toLowerCase() === "a" && !event.shiftKey) {
+          const state = useEditorStore.getState();
+          const page = activeSlide(state);
+          if (page) { event.preventDefault(); state.selectLayers(selectableLayerRoots(page.layers)); }
+          return;
+        }
+        if (event.key.toLowerCase() === "v" && event.shiftKey && clipboard.current) {
+          event.preventDefault();
+          pasteLayers(clipboard.current, true);
+          return;
+        }
+      }
 
       if (event.key === "Escape" && useEditorStore.getState().activeTool !== "move") {
         useEditorStore.getState().setActiveTool("move");
@@ -114,12 +165,22 @@ export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() =>
     };
 
     const onPaste = async (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+      if (isTyping(event.target)) return;
+      const state = useEditorStore.getState();
+      if (state.cleanView || state.activeTool === "comments" || document.querySelector('[role="dialog"][data-state="open"],[role="menu"]')) return;
+      const serialized = event.clipboardData?.getData(layerClipboardType);
+      if (serialized && serialized.length < 8_000_000) {
+        try {
+          const payload = JSON.parse(serialized) as LayerClipboard;
+          if (typeof payload.projectId === "string" && Array.isArray(payload.layers) && payload.layers.length <= 1000 &&
+            payload.layers.every(isLayer) && new Set(payload.layers.map(layer => layer.id)).size === payload.layers.length) {
+            event.preventDefault();
+            clipboard.current = payload;
+            pasteLayers(payload, false);
+          }
+        } catch { /* Ignore malformed clipboard data. */ }
         return;
       }
-      const state = useEditorStore.getState();
-      if (state.cleanView || state.activeTool === "comments" || document.querySelector('[role="dialog"][data-state="open"]')) return;
       const items = event.clipboardData?.items;
       if (!items) return;
       for (const item of Array.from(items)) {
@@ -142,9 +203,13 @@ export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() =>
 
     window.addEventListener("keydown", onKey);
     window.addEventListener("paste", onPaste);
+    window.addEventListener("copy", copy);
+    window.addEventListener("cut", copy);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("paste", onPaste);
+      window.removeEventListener("copy", copy);
+      window.removeEventListener("cut", copy);
     };
   }, [beforeExport]);
   return null;

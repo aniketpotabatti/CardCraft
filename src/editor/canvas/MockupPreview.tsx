@@ -1,41 +1,78 @@
-import { Heart, MessageCircle, MoreHorizontal, Send, Signal, Wifi } from "lucide-react";
+import { Bookmark, Heart, MessageCircle, Send } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { readStoredValue } from "../../lib/safe-storage";
 import { activeSlide, useEditorStore } from "../../model/store";
-import { SlidePreview } from "../panels/SlidePreview";
 
 export type MockupKind = "feed" | "story" | "device";
 
-export function MockupPreview({ kind }: { kind: MockupKind }) {
-  const slide = useEditorStore((state) => activeSlide(state));
+const devices: Record<string, [number, number]> = {
+  "iPhone 15": [360, 780], "iPhone SE": [320, 568], "iPad mini": [488, 680], Desktop: [760, 475],
+};
+
+export function MockupPreview({ kind, zoom, crop, children }: { kind: MockupKind; zoom: number; crop?: number; children: ReactNode }) {
+  const slide = useEditorStore(activeSlide);
+  const project = useEditorStore(state => state.project);
+  const viewport = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [device] = useState(() => readStoredValue("cardcraft:prototype-device") ?? "iPhone 15");
+  const [finish] = useState(() => readStoredValue("cardcraft:prototype-model") ?? "Black");
+  const [landscape] = useState(() => readStoredValue("cardcraft:prototype-orientation") === "landscape");
+  const [backdrop] = useState(() => readStoredValue("cardcraft:prototype-backdrop") ?? "#161821");
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+    el.scrollTop = Math.max(0, (el.scrollHeight - el.clientHeight) / 2);
+  }, [kind, zoom, size.width, size.height, slide?.id]);
   if (!slide) return null;
-  const content = <SlidePreview slide={slide} className="size-full" style={{ aspectRatio: `${slide.width} / ${slide.height}` }} />;
 
-  if (kind === "feed") return <div className="grid h-full place-items-center overflow-auto bg-[#e7e8eb] p-8">
-    <article className="w-[min(390px,90%)] overflow-hidden rounded-xl border border-black/10 bg-white text-[#262626] shadow-2xl">
-      <header className="flex items-center gap-2.5 px-3 py-3"><div className="size-8 rounded-full bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600 p-0.5"><div className="size-full rounded-full border-2 border-white bg-zinc-200" /></div><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">yourbrand</p><p className="text-[9px] text-zinc-500">Sponsored · Original audio</p></div><MoreHorizontal className="size-4" /></header>
-      <div className="w-full bg-zinc-100" style={{ aspectRatio: `${slide.width} / ${slide.height}` }}>{content}</div>
-      <div className="flex items-center gap-3 px-3 py-2.5"><Heart className="size-5" /><MessageCircle className="size-5" /><Send className="size-5" /><span className="ml-auto text-[10px]">•••</span></div>
-      <div className="px-3 pb-3 text-[10px]"><span className="font-semibold">yourbrand</span> Your next great idea starts here.<div className="mt-1 text-zinc-400">View all 24 comments</div></div>
-    </article>
-  </div>;
+  const index = project.slides.findIndex(page => page.id === slide.id);
+  const handle = (slide.watermark.socialHandle?.trim() || project.brand.handle?.trim() || "yourbrand").replace(/^@/, "");
+  const brand = slide.watermark.brandName?.trim() || project.brand.name?.trim() || handle;
+  const [deviceWidth, deviceHeight] = devices[device] ?? devices["iPhone 15"];
+  const [width, height] = kind === "feed" ? [380, 380 / (crop ?? slide.width / slide.height) + 100] : kind === "story" ? [338, 601]
+    : landscape ? [deviceHeight, deviceWidth] : [deviceWidth, deviceHeight];
+  const fit = Math.min(1, Math.max(1, size.width - 32) / width, Math.max(1, size.height - 32) / height);
+  const shell = finish === "White" ? "border-[#c9cbd0]" : finish === "Natural" ? "border-[#9d8c76]" : "border-[#252730]";
 
-  if (kind === "story") return <div className="grid h-full place-items-center overflow-auto bg-gradient-to-br from-[#ece9e4] to-[#c8c4be] p-6">
-    <div className="relative w-[min(340px,80%)] overflow-hidden rounded-[2.4rem] border-[10px] border-[#171717] bg-black p-1 shadow-2xl" style={{ aspectRatio: "9 / 19.5" }}>
-      <div className="absolute left-1/2 top-2 z-10 h-5 w-20 -translate-x-1/2 rounded-full bg-black" />
-      <div className="absolute inset-x-4 top-4 z-10 flex gap-1">{[0, 1, 2, 3].map((index) => <span key={index} className="h-0.5 flex-1 rounded bg-white/45"><i className={`block h-full rounded bg-white ${index === 0 ? "w-2/3" : index < 2 ? "w-full" : "w-0"}`} /></span>)}</div>
-      <div className="absolute inset-1 overflow-hidden rounded-[1.8rem] bg-black pt-7">{content}</div>
-      <div className="absolute inset-x-4 bottom-3 z-10 flex h-9 items-center rounded-full border border-white/70 px-3 text-[10px] text-white">Reply to story…<Heart className="ml-auto size-4" /></div>
-    </div>
-  </div>;
-
-  return <div className="grid h-full place-items-center overflow-auto bg-[#d9dade] p-8">
-    <div className="relative w-[min(380px,85%)] rounded-[3rem] border-[10px] border-[#141414] bg-black p-2 shadow-2xl" style={{ aspectRatio: "9 / 19.5" }}>
-      <div className="absolute left-1/2 top-2.5 z-10 flex h-5 w-[34%] -translate-x-1/2 items-center justify-end rounded-full bg-black px-2"><span className="mr-1 size-1.5 rounded-full bg-[#253040]" /></div>
-      <div className="absolute inset-2 overflow-hidden rounded-[2.35rem] bg-white">
-        <div className="flex h-full flex-col">
-          <div className="flex h-10 items-center justify-between px-6 pt-2 text-[9px] font-semibold text-black"><span>9:41</span><span className="flex items-center gap-1"><Signal className="size-3" /><Wifi className="size-3" /></span></div>
-          <div className="min-h-0 flex-1 bg-zinc-100">{content}</div>
-          <div className="h-5 bg-white"><div className="mx-auto mt-2 h-1 w-24 rounded-full bg-black" /></div>
-        </div>
+  return <div ref={viewport} aria-label={kind + " preview viewport"} tabIndex={0}
+    className="h-full overflow-auto overscroll-contain [scrollbar-width:none] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500"
+    style={{ background: kind === "device" ? backdrop : kind === "story" ? "#252735" : "#d9dce5" }}>
+    <div className="grid min-h-full w-max min-w-full place-items-center p-4">
+      <div data-preview-capture style={{ width, height, zoom: fit * zoom }}>
+        {kind === "feed" ? <article aria-label="Social feed mockup" className="grid h-full grid-rows-[55px_minmax(0,1fr)_45px] overflow-hidden rounded-xl border border-black/10 bg-white text-[#24262c] shadow-xl">
+          <header className="flex items-center gap-2.5 px-3">
+            <div className="grid size-8 shrink-0 place-items-center rounded-full bg-[#e4e8fd] text-xs font-bold text-[#2c43a0]">{brand.charAt(0).toUpperCase()}</div>
+            <div className="min-w-0"><p className="truncate text-xs font-semibold">{brand}</p><p className="truncate text-[10px] text-zinc-500">@{handle}</p></div>
+          </header>
+          <div className="min-h-0 bg-[#edf0f6]">{children}</div>
+          <div className="flex items-center gap-3 px-3" aria-hidden="true"><Heart size={18} /><MessageCircle size={18} /><Send size={18} />
+            {project.slides.length > 1 && <span className="ml-auto rounded-full bg-[#edf0f9] px-2 py-1 text-[10px] tabular-nums">{index + 1}/{project.slides.length}</span>}
+            <Bookmark size={17} className="ml-auto" /></div>
+        </article> : kind === "story" ? <div aria-label="Story mockup" className="relative h-full overflow-hidden rounded-3xl border border-white/15 bg-[#111218] shadow-2xl">
+          <div className="absolute inset-x-0 bottom-12 top-12">{children}</div>
+          <div className="pointer-events-none absolute inset-x-0 top-0 grid gap-2 bg-[#111218]/90 px-4 py-3 text-white">
+            <div className="h-1 overflow-hidden rounded-full bg-white/30"><div className="h-full rounded-full bg-white" style={{ width: ((index + 1) / project.slides.length * 100) + "%" }} /></div>
+            <span className="truncate text-xs font-medium">@{handle}</span>
+          </div>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-4 bottom-2 flex h-8 items-center rounded-full border border-white/45 px-3 text-[10px] text-white">
+            Reply to story <Heart size={14} className="ml-auto" />
+          </div>
+        </div> : <div aria-label={device + " device preview"} className={"grid h-full grid-rows-[30px_minmax(0,1fr)] overflow-hidden border-[8px] bg-[#f3f4f8] shadow-2xl " + shell + (device === "Desktop" ? " rounded-xl" : " rounded-[2rem]")}>
+          <div className="flex items-center justify-between px-4 text-[10px] font-semibold text-[#2b2d37]">
+            <span>{device}</span><span>{landscape ? "Landscape" : "Portrait"}</span>
+          </div>
+          <div className="min-h-0 bg-[#e6e8f0]">{children}</div>
+        </div>}
       </div>
     </div>
   </div>;

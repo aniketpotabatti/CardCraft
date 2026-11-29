@@ -112,7 +112,7 @@ function isAutoSizing(value: unknown) {
     && (value.height === undefined || ["fixed", "fill"].includes(String(value.height)));
 }
 
-function isLayer(value: unknown): value is Layer {
+export function isLayer(value: unknown): value is Layer {
   if (!isRecord(value) || (value.name !== undefined && !hasText(value.name, 256)) || !optionalBoolean(value, "strokeVisible") || !hasText(value.id, 256) || !finite(value.x) || !finite(value.y) || !finite(value.width, 1, 100_000)) return false;
   if (!optionalFinite(value, "rotation", -360_000, 360_000) || !optionalFinite(value, "opacity", 0, 1)) return false;
   if (value.blendMode !== undefined && !["source-over", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion"].includes(String(value.blendMode))) return false;
@@ -186,6 +186,9 @@ function isSlide(value: unknown): value is Slide {
 export function isProjectDocument(value: unknown): value is Project {
   if (!isRecord(value) || !hasText(value.id, 256) || !hasText(value.name, 500) || !finite(value.updatedAt, 0, Number.MAX_SAFE_INTEGER)) return false;
   if (!Array.isArray(value.slides) || value.slides.length < 1 || value.slides.length > MAX_PROJECT_PAGES || !value.slides.every(isSlide)) return false;
+  if (value.deletedPages !== undefined && (!Array.isArray(value.deletedPages) || !value.deletedPages.every(entry =>
+    isRecord(entry) && isSlide(entry.page) && finite(entry.index, 0, MAX_PROJECT_PAGES - 1) &&
+    Number.isInteger(entry.index) && finite(entry.deletedAt, 0, Number.MAX_SAFE_INTEGER)))) return false;
   if (value.fonts !== undefined && (!Array.isArray(value.fonts) || value.fonts.length > 64 ||
     !value.fonts.every(font => isRecord(font) && hasText(font.family, 128) && hasText(font.assetId, 256)))) return false;
   if (value.variableMode !== undefined && value.variableMode !== "default" && value.variableMode !== "alternate") return false;

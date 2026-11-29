@@ -128,6 +128,15 @@ function ExportProfiles({ prepare, running, setRunning }: {
   const [draft, setDraft] = useState<ExportProfile>({ id: "", name: "", filename: project.name, format: "png", scale: 1, all: true, pages: [] });
   const [status, setStatus] = useState("");
   const ids = useMemo(() => new Set(project.slides.filter(page => draft.all || draft.pages.includes(page.id)).map(page => page.id)), [draft, project.slides]);
+  const assets = useEditorStore(state => state.assets);
+  const sections = [...new Set(project.slides.flatMap(page => page.section ? [page.section] : []))];
+  const issues = project.slides.flatMap((page, index) => {
+    if (!ids.has(page.id)) return [];
+    const missing = projectAssetIds({ ...project, slides: [page], deletedPages: [], components: [], fonts: [] }).filter(id => !assets[id]);
+    const reduced = clampPixelRatio(page.width, page.height, draft.scale).clamped;
+    return missing.length || reduced ? [{ id: page.id, name: pageName(page, index), missing: missing.length, reduced }] : [];
+  });
+  const missingMedia = issues.some(issue => issue.missing);
   const run = async () => {
     let restore: (() => void) | undefined;
     setRunning(true);
@@ -158,11 +167,24 @@ function ExportProfiles({ prepare, running, setRunning }: {
       </NativeSelect></Field>
     </div>
     <div className="grid max-h-40 gap-1 overflow-auto">
+      {sections.length > 0 && <Field label="Select carousel section"><NativeSelect value="" onChange={event => {
+        const section = event.target.value;
+        if (section) setDraft({ ...draft, all: false, pages: project.slides.filter(page => page.section === section).map(page => page.id) });
+      }}><option value="">Choose a section</option>{sections.map(section => <option key={section}>{section}</option>)}</NativeSelect></Field>}
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={draft.all} onChange={event => setDraft({ ...draft, all: event.target.checked })} /> All pages</label>
       {!draft.all && project.slides.map((page, index) => <label key={page.id} className="flex items-center gap-2 text-xs">
         <input type="checkbox" checked={ids.has(page.id)} onChange={event => setDraft({ ...draft, pages: event.target.checked
           ? [...draft.pages, page.id] : draft.pages.filter(id => id !== page.id) })} /> {pageName(page, index)}
       </label>)}
+    </div>
+    <div className="grid gap-1 text-xs" aria-label="Export preflight">
+      <p>{ids.size} {ids.size === 1 ? "page" : "pages"} selected{ids.size && !issues.length ? " · Ready to export" : ""}</p>
+      {issues.length > 0 && <ul className="max-h-24 overflow-auto">
+        {issues.map(issue => <li key={issue.id}>{issue.name} · {[
+          issue.missing ? `${issue.missing} missing media ${issue.missing === 1 ? "asset" : "assets"}` : "",
+          issue.reduced ? "Resolution will be reduced" : "",
+        ].filter(Boolean).join(" · ")}</li>)}
+      </ul>}
     </div>
     {status && <p role="status" className="text-xs">{status}</p>}
     <div className="flex justify-end gap-2">
@@ -171,7 +193,9 @@ function ExportProfiles({ prepare, running, setRunning }: {
         const next = [...profiles.filter(item => item.id !== profile.id), profile];
         setProfiles(next); setDraft(profile); writeStoredValue(key, JSON.stringify(next));
       }}>Save profile</Button>
-      <Button variant="accent" disabled={!draft.filename.trim() || !ids.size || running} onClick={() => void run()}>Export ZIP</Button>
+      <Button variant="accent" disabled={!draft.filename.trim() || !ids.size || running || missingMedia} onClick={() => void run()}>Export ZIP</Button>
     </div>
   </fieldset>;
 }
+import { projectAssetIds } from "../../lib/idb";
+import { clampPixelRatio } from "../../export/pixel-ratio";

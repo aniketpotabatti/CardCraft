@@ -40,10 +40,13 @@ export function PublishReview({ close }: { close: () => void }) {
   const publish = async () => {
     setBusy(true); setError("");
     try {
-      const blobs = await captureProjectAssets(project);
+      const activePages = new Set(project.slides.map(page => page.id));
+      const snapshot = { ...project, deletedPages: undefined,
+        comments: project.comments?.filter(comment => activePages.has(comment.slideId)) };
+      const blobs = await captureProjectAssets(snapshot);
       if (Object.values(blobs).reduce((sum, blob) => sum + blob.size, 0) > 11 * 1024 * 1024) throw new Error("The project assets exceed the review upload limit.");
       const assets = Object.fromEntries(await Promise.all(Object.entries(blobs).map(async ([id, blob]) => [id, await dataUrl(blob)])));
-      const result = await request<{ id: string; view: string; comment: string }>("/api/reviews", key, { project, assets });
+      const result = await request<{ id: string; view: string; comment: string }>("/api/reviews", key, { project: snapshot, assets });
       const link = (token: string) => {
         const url = new URL(location.pathname, location.origin);
         url.hash = new URLSearchParams({ review: result.id, access: token }).toString();

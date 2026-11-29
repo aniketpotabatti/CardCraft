@@ -37,6 +37,7 @@
     "@radix-ui/react-tooltip": "^1.4.1",
     "clsx": "^2.1.1",
     "fflate": "^0.8.3",
+    "html-to-image": "1.11.13",
     "idb-keyval": "^6.3.0",
     "konva": "^10.10.0",
     "lucide-react": "^1.77.0",

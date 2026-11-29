@@ -9,7 +9,6 @@ import {
   Share2,
   Sparkles,
   Users,
-  Check,
 } from "lucide-react";
 import { Button, NativeSelect } from "../../app/ui";
 import { copyActivePngToClipboard, exportActivePng } from "../../export/png";
@@ -22,6 +21,7 @@ interface ShareMenuProps {
   onImportFile?: () => void;
   onBeforeExport?: () => Promise<(() => void) | undefined>;
   onOpenCollaboration?: () => void;
+  onPublishReview?: () => void;
   className?: string;
 }
 
@@ -30,13 +30,13 @@ export function ShareMenu({
   onImportFile,
   onBeforeExport,
   onOpenCollaboration,
+  onPublishReview,
   className = "",
 }: ShareMenuProps) {
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"export" | "collaborate" | "file">("export");
   const [multiplier, setMultiplier] = useState(2);
   const [busy, setBusy] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [exportPreset, setExportPreset] = useState("social");
   const [queueFormat, setQueueFormat] = useState<"both" | "image/png" | "image/webp">("both");
@@ -113,12 +113,6 @@ export function ShareMenu({
       setQueueProgress(null);
       setTimeout(() => setMessage(null), 5000);
     }
-  };
-
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(window.location.href);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2500);
   };
 
   return (
@@ -370,11 +364,12 @@ export function ShareMenu({
 
                   <button
                     type="button"
-                    onClick={handleCopyLink}
+                    onClick={() => { setOpen(false); onPublishReview?.(); }}
+                    disabled={!onPublishReview}
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-base)] bg-[var(--bg-surface)] py-1.5 text-xs text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-main)]"
                   >
-                    {copiedLink ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                    <span>{copiedLink ? "Link copied to clipboard!" : "Copy Project URL"}</span>
+                    <Share2 className="size-3.5" />
+                    <span>Publish a review link</span>
                   </button>
                 </div>
               </div>

@@ -102,11 +102,11 @@ export function captureArtwork(slide: Slide, targetId: string | undefined, multi
     restore.push(() => artwork.clipWidth(previous));
   }
   try {
-    const scale = stage.scaleX();
-    const canvas = stage.toCanvas({
-      x: bounds.x * scale, y: bounds.y * scale, width: bounds.width * scale, height: bounds.height * scale,
-      pixelRatio: ratio / scale,
-    });
+    // Rasterize in document coordinates so viewport zoom cannot shift antialiasing.
+    const viewportScale = stage.scale();
+    restore.push(() => stage.scale(viewportScale));
+    stage.scale({ x: 1, y: 1 });
+    const canvas = stage.toCanvas({ ...bounds, pixelRatio: ratio });
     return { canvas, bounds, clamped };
   } finally {
     restore.reverse().forEach(reset => reset());

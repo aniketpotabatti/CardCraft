@@ -54,7 +54,7 @@ export function Filmstrip() {
           <Plus className="size-3.5" />
           Slide
         </Button>
-        <Button onClick={duplicateActiveSlide} title="Duplicate active slide">
+        <Button onClick={() => duplicateActiveSlide()} title="Duplicate active slide">
           <Copy className="size-3.5" />
         </Button>
         <Button variant="danger" onClick={() => deleteSlide(selected)} disabled={slides.length === 1} title="Delete active slide">

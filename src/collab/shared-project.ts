@@ -40,6 +40,7 @@ export function writeSharedProject(root: Y.Map<unknown>, project: Project) {
       components: project.components,
       variables: project.variables,
       variableMode: project.variableMode,
+      deletedPages: project.deletedPages,
       updatedAt: project.updatedAt,
     }, ["comments", "slides", "slide-order", "room-owner", "shared-brand-locked", "shared-brand-kits", "shared-assets"]);
     const comments = ensureMap(root, "comments");
@@ -99,6 +100,7 @@ export function readSharedProject(root: Y.Map<unknown>): Project | undefined {
     fonts: structuredClone(root.get("fonts")) as Project["fonts"],
     components: structuredClone(root.get("components")) as Project["components"],
     variables: structuredClone(root.get("variables")) as Project["variables"],
-    variableMode: root.get("variableMode") as Project["variableMode"] };
+    variableMode: root.get("variableMode") as Project["variableMode"],
+    deletedPages: structuredClone(root.get("deletedPages")) as Project["deletedPages"] };
 }
 

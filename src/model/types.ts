@@ -362,6 +362,7 @@ export interface DesignComment {
 }
 
 export interface Project {
+  deletedPages?: { page: Slide; index: number; deletedAt: number }[];
   variableMode?: "default" | "alternate";
   variables?: DesignVariable[];
   components?: LinkedComponent[];

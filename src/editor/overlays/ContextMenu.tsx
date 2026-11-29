@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Group, Image, ImageOff, MoveDown, MoveUp, Trash2, Ungroup } from "lucide-react";
+import { Copy, Group, Image, ImageOff, MousePointer2, ZoomIn, MoveDown, MoveUp, Trash2, Ungroup } from "lucide-react";
 
 export interface CanvasMenuAction {
   label: string;
-  icon: "copy" | "front" | "back" | "delete" | "image" | "remove-background" | "group" | "ungroup";
+  icon: "copy" | "front" | "back" | "delete" | "image" | "remove-background" | "group" | "ungroup" | "zoom" | "select";
   onSelect: () => void;
   danger?: boolean;
 }
@@ -34,6 +34,14 @@ export function ContextMenu({
   }, [x, y]);
 
   useEffect(() => {
+    const previous = document.activeElement;
+    ref.current?.querySelector("button")?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+
+  useEffect(() => {
     const close = (event: MouseEvent) => {
       if (!ref.current?.contains(event.target as Node)) onClose();
     };
@@ -48,20 +56,28 @@ export function ContextMenu({
     };
   }, [onClose]);
 
-  const icons = { copy: Copy, front: MoveUp, back: MoveDown, delete: Trash2, image: Image, "remove-background": ImageOff, group: Group, ungroup: Ungroup };
+  const icons = { copy: Copy, front: MoveUp, back: MoveDown, delete: Trash2, image: Image, "remove-background": ImageOff, group: Group, ungroup: Ungroup, zoom: ZoomIn, select: MousePointer2 };
   return createPortal((
     <div
       ref={ref}
       role="menu"
-      className="fixed z-[100] min-w-44 rounded-lg border border-[var(--border-base)] bg-[var(--bg-surface)] p-1 text-[var(--text-main)] shadow-2xl"
+      className="fixed z-[100] max-h-[calc(100vh-16px)] min-w-44 overflow-auto rounded-lg border border-[var(--border-base)] bg-[var(--bg-surface)] p-1 text-[var(--text-main)] shadow-2xl"
       style={{ left: position.left, top: position.top }}
       onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={event => {
+        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const items = Array.from(event.currentTarget.querySelectorAll("button"));
+        const index = items.findIndex(button => button === document.activeElement);
+        const step = event.key === "ArrowUp" ? -1 : 1;
+        items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + step + items.length) % items.length]?.focus();
+      }}
     >
-      {actions.map((action) => {
+      {actions.map((action, index) => {
         const Icon = icons[action.icon];
         return (
           <button
-            key={action.label}
+            key={index}
             type="button"
             role="menuitem"
             className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs hover:bg-[var(--bg-surface-elevated)] ${action.danger ? "text-rose-500" : "text-[var(--text-secondary)]"}`}

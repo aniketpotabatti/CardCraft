@@ -227,6 +227,33 @@ button:not(:disabled):active {
   z-index: 60;
 }
 
+.workspace-actions-menu {
+  min-width: 10rem;
+  max-width: min(18rem, calc(100vw - 24px));
+  max-height: min(45vh, var(--radix-dropdown-menu-content-available-height, 45vh));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border-base);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-main);
+  box-shadow: var(--shadow-panel);
+}
+
+.workspace-actions-menu [role="menuitem"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  outline: none;
+}
+
+.workspace-actions-menu [data-highlighted] { background: var(--bg-surface-elevated); }
+.workspace-actions-menu [data-disabled] { opacity: 0.45; }
+
 /* Keep the canvas usable on tablet and phone widths. Panels become drawers
    over the workspace instead of squeezing the artboard into a narrow strip. */
 .editor-workspace-layout {

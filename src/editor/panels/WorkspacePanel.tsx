@@ -1,11 +1,14 @@
 import { pageName, layerName } from "../../model/names";
-import { frameAncestors, isGroup, orderedLayers } from "../../model/frames";
+import { frameAncestors, isFrame, isGroup, layerIsLocked, orderedLayers, subtreeIds } from "../../model/frames";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Copy, Eye, EyeOff, Lock, Plus, Trash2, Unlock, ChevronDown, ChevronRight, Hash, Image as ImageIcon, Type as TypeIcon, Circle } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { Button, Input } from "../../app/ui";
+import { Button, Field, Input, Modal } from "../../app/ui";
+import * as Menu from "@radix-ui/react-dropdown-menu";
+import { MoreHorizontal } from "lucide-react";
+import { MAX_PROJECT_PAGES } from "../../model/validation";
 import { activeLayers, activeSlide, useEditorStore } from "../../model/store";
 import { SlidePreview } from "./SlidePreview";
 import { Fragment, useEffect, useState, useRef } from "react";
@@ -94,11 +97,14 @@ export function FigmaLeftSidebar({ onOpenPage, active }: { onOpenPage: () => voi
 
 function PagesHeaderActions({ onOpenPage }: { onOpenPage: () => void }) {
   const addSlide = useEditorStore((state) => state.addSlide);
+  const count = useEditorStore(state => state.project.slides.length);
   return (
     <button
       type="button"
       onClick={() => { addSlide(); onOpenPage(); }}
-      title="Add page"
+      aria-label="Add page"
+      title={count >= MAX_PROJECT_PAGES ? "200-page limit reached" : "Add page"}
+      disabled={count >= MAX_PROJECT_PAGES}
       className="grid size-5 place-items-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-main)]"
     >
       <Plus className="size-3.5" />
@@ -108,6 +114,22 @@ function PagesHeaderActions({ onOpenPage }: { onOpenPage: () => void }) {
 
 function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
   const slides = useEditorStore((state) => state.project.slides);
+  const deleted = useEditorStore(state => state.project.deletedPages);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [lastDeleted, setLastDeleted] = useState<string>();
+  const [edit, setEdit] = useState<{ id: string; kind: "name" | "section" }>();
+  const editing = slides.find(page => page.id === edit?.id);
+  const full = slides.length >= MAX_PROJECT_PAGES;
+  const restore = (id: string) => {
+    useEditorStore.getState().restoreDeletedPage(id);
+    setLastDeleted(undefined);
+    onOpenPage();
+  };
+  const remove = (id: string) => {
+    if (slides.length <= 1) return;
+    useEditorStore.getState().deleteSlide(id);
+    setLastDeleted(id);
+  };
   const selectedId = useEditorStore((state) => state.selectedSlideId);
   const selectSlide = useEditorStore((state) => state.selectSlide);
   const reorderSlides = useEditorStore((state) => state.reorderSlides);
@@ -122,6 +144,7 @@ function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
 
   return (
     <div className="px-2 pb-2">
+      {full && <p role="status" className="px-2 py-1 text-[10px] text-[var(--text-muted)]">This project has reached 200 pages.</p>}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={slides.map((s) => s.id)} strategy={verticalListSortingStrategy}>
           <div className="grid gap-1">
@@ -138,6 +161,30 @@ function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
                   title={title}
                   isSelected={isSelected}
                   onSelect={() => { selectSlide(slide.id); onOpenPage(); }}
+                  onDelete={() => remove(slide.id)}
+                  actions={<Menu.Root>
+                    <Menu.Trigger asChild><button type="button" aria-label={`Actions for ${title}`} className="grid size-7 shrink-0 place-items-center rounded hover:bg-[var(--bg-surface-elevated)]"><MoreHorizontal size={15} /></button></Menu.Trigger>
+                    <Menu.Portal>
+                      <Menu.Content align="start" sideOffset={4} className="workspace-actions-menu">
+                        <Menu.Item onSelect={() => setEdit({ id: slide.id, kind: "name" })}>Rename page</Menu.Item>
+                        <Menu.Item disabled={full} onSelect={() => { useEditorStore.getState().duplicateActiveSlide(slide.id); onOpenPage(); }}>Duplicate page</Menu.Item>
+                        <Menu.Item onSelect={() => setEdit({ id: slide.id, kind: "section" })}>Move to section</Menu.Item>
+                        <Menu.Item disabled={index === 0} onSelect={() => reorderSlides(index, index - 1)}>Move page up</Menu.Item>
+                        <Menu.Item disabled={index === slides.length - 1} onSelect={() => reorderSlides(index, index + 1)}>Move page down</Menu.Item>
+                        <Menu.Item disabled={slides.length <= 1} onSelect={() => remove(slide.id)}>Delete page</Menu.Item>
+                        {slide.section && <Menu.Sub>
+                          <Menu.SubTrigger>Carousel section</Menu.SubTrigger>
+                          <Menu.Portal><Menu.SubContent className="workspace-actions-menu" sideOffset={4}>
+                            {(["duplicate", "up", "down"] as const).map(action => <Menu.Item key={action}
+                              disabled={action === "duplicate" && slides.length + slides.filter(page => page.section === slide.section).length > MAX_PROJECT_PAGES}
+                              onSelect={() => useEditorStore.getState().arrangePageSection(slide.section!, action)}>
+                              {action === "duplicate" ? "Duplicate section" : `Move section ${action}`}
+                            </Menu.Item>)}
+                          </Menu.SubContent></Menu.Portal>
+                        </Menu.Sub>}
+                      </Menu.Content>
+                    </Menu.Portal>
+                  </Menu.Root>}
                 />
                 </Fragment>
               );
@@ -145,6 +192,35 @@ function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
           </div>
         </SortableContext>
       </DndContext>
+      {lastDeleted && deleted?.some(item => item.page.id === lastDeleted) && <div role="status" className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
+        Page deleted <Button variant="ghost" className="h-6 px-1" disabled={full} onClick={() => restore(lastDeleted)}>Undo page deletion</Button>
+      </div>}
+      <button type="button" aria-expanded={showDeleted} onClick={() => setShowDeleted(value => !value)} className="px-2.5 py-2 text-left text-[11px]">
+        Recently deleted{deleted?.length ? ` (${deleted.length})` : ""}
+      </button>
+      {showDeleted && <ul className="grid gap-1 px-2">
+        {!deleted?.length && <li className="text-[10px] text-[var(--text-muted)]">No deleted pages.</li>}
+        {deleted?.map(item => <li key={item.page.id} className="flex items-center justify-between gap-1 text-[11px]">
+          <span className="min-w-0 truncate">{pageName(item.page, item.index)}</span>
+          <Button variant="ghost" className="h-6 px-1" disabled={full} aria-label={`Restore ${pageName(item.page, item.index)}`} onClick={() => restore(item.page.id)}>Restore</Button>
+        </li>)}
+      </ul>}
+      <Modal open={Boolean(editing && edit)} title={edit?.kind === "section" ? "Move page to section" : "Rename page"}
+        onOpenChange={open => { if (!open) setEdit(undefined); }}>
+        {edit && editing && <form key={edit.id + edit.kind} className="grid gap-3" onSubmit={event => {
+          event.preventDefault();
+          const value = String(new FormData(event.currentTarget).get("value") ?? "");
+          const state = useEditorStore.getState();
+          if (edit.kind === "name") state.renamePage(edit.id, value); else state.setPageSection(edit.id, value);
+          setEdit(undefined);
+        }}>
+          <Field label={edit.kind === "name" ? "Page name" : "Section name"}>
+            <Input name="value" autoFocus defaultValue={edit.kind === "name" ? editing.name : editing.section}
+              maxLength={edit.kind === "name" ? 256 : 80} required={edit.kind === "name"} />
+          </Field>
+          <Button variant="accent" type="submit">Save</Button>
+        </form>}
+      </Modal>
     </div>
   );
 }
@@ -154,25 +230,29 @@ function SortablePageItem({
   title,
   isSelected,
   onSelect,
+  onDelete,
+  actions,
 }: {
   slide: Slide;
   title: string;
   isSelected: boolean;
   onSelect: () => void;
+  onDelete: () => void;
+  actions: React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: slide.id,
   });
 
   return (
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`flex items-center ${isDragging ? "relative z-10" : ""}`}>
     <button
-      ref={setNodeRef}
       type="button"
       onClick={onSelect}
       {...attributes}
       {...listeners}
       aria-current={isSelected ? "page" : undefined}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      onKeyDown={event => { if (event.key === "Delete") { event.preventDefault(); onDelete(); } }}
       className={`group flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
         isSelected
           ? "bg-[#0c8ce9]/12 font-medium text-[#0c8ce9]"
@@ -182,6 +262,8 @@ function SortablePageItem({
       <span className="size-2 rounded-full border border-current opacity-70" />
       <span className="min-w-0 flex-1 truncate">{title}</span>
     </button>
+    {actions}
+    </div>
   );
 }
 
@@ -237,6 +319,10 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
             {filtered.map((layer) => {
               const isSelected = selected.includes(layer.id);
               const label = layerName(layer);
+              const locked = layerIsLocked(layer, byId);
+              const descendants = subtreeIds(layers, [layer.id]);
+              const frames = layers.filter(isFrame).filter(frame => !frame.isGroup && !frame.isMask &&
+                !descendants.has(frame.id) && layer.parentId !== frame.id && !layerIsLocked(frame, byId));
               return (
                 <div
                   key={layer.id}
@@ -267,8 +353,15 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                     type="button"
                     aria-pressed={isSelected}
                     onClick={event => selectRow(event, layer.id)}
-                    onDoubleClick={isGroup(layer) ? () => setRenaming(layer.id) : undefined}
-                    onKeyDown={event => { if (!layer.locked && event.key === "F2") { event.preventDefault(); setRenaming(layer.id); } }}
+                    onDoubleClick={isGroup(layer) && !locked ? () => setRenaming(layer.id) : undefined}
+                    onKeyDown={event => {
+                      if (locked) return;
+                      if (event.key === "F2") { event.preventDefault(); setRenaming(layer.id); }
+                      if (event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+                        event.preventDefault();
+                        useEditorStore.getState().moveLayer(layer.id, event.key === "ArrowUp" ? "up" : "down");
+                      }
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-2 truncate text-left text-xs"
                   >
                     <span className="shrink-0 text-[var(--text-muted)] group-hover:text-inherit">
@@ -291,7 +384,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                     </span>
                   </button>}
 
-                  <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 transition-opacity">
                     <button
                       type="button"
                       onClick={() => updateLayer(layer.id, { visible: layer.visible === false })}
@@ -316,6 +409,23 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                     >
                       {layer.locked ? <Lock className="size-3" /> : <Unlock className="size-3" />}
                     </button>
+                    <Menu.Root>
+                      <Menu.Trigger asChild><button type="button" aria-label={`Layer actions for ${label}`}
+                        className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"><MoreHorizontal size={13} /></button></Menu.Trigger>
+                      <Menu.Portal><Menu.Content className="workspace-actions-menu" sideOffset={4}>
+                        <Menu.Item disabled={locked} onSelect={() => useEditorStore.getState().moveLayer(layer.id, "up")}>Move layer up</Menu.Item>
+                        <Menu.Item disabled={locked} onSelect={() => useEditorStore.getState().moveLayer(layer.id, "down")}>Move layer down</Menu.Item>
+                        <Menu.Item disabled={locked || !layer.parentId} onSelect={() =>
+                          useEditorStore.getState().reparentLayers([layer.id], layer.parentId ? byId.get(layer.parentId)?.parentId : undefined)}>Move out of frame</Menu.Item>
+                        <Menu.Sub>
+                          <Menu.SubTrigger disabled={locked || !frames.length}>Move into frame <ChevronRight size={12} /></Menu.SubTrigger>
+                          <Menu.Portal><Menu.SubContent className="workspace-actions-menu" sideOffset={4}>
+                            {frames.map(frame => <Menu.Item key={frame.id} onSelect={() =>
+                              useEditorStore.getState().reparentLayers([layer.id], frame.id)}>{layerName(frame)}</Menu.Item>)}
+                          </Menu.SubContent></Menu.Portal>
+                        </Menu.Sub>
+                      </Menu.Content></Menu.Portal>
+                    </Menu.Root>
                   </div>
                 </div>
               );
@@ -361,7 +471,7 @@ export function PagesPanel() {
           <Button
             variant="ghost"
             className="h-7 w-7 p-0"
-            onClick={duplicateSlide}
+            onClick={() => duplicateSlide()}
             title="Duplicate current page"
           >
             <Copy className="size-3.5" />

@@ -7,7 +7,7 @@ import { paintsFor, type PaintSlot } from "../../model/paints";
 import { hasShadow } from "../../model/types";
 import { DrawingSurface, type StrokeStyle } from "./DrawingSurface";
 import { isDrawingTool, vectorPath } from "../../model/drawing";
-import { frameAncestors, frameClipPath, groupableLayers, isFrame, isGroup, maskCandidate, orderedLayers, subtreeIds } from "../../model/frames";
+import { frameAncestors, frameClipPath, groupableLayers, isFrame, isGroup, layerIsLocked, maskCandidate, orderedLayers, subtreeIds } from "../../model/frames";
 import type Konva from "konva";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Group, Image as KonvaImage, Layer, Line, Path, Rect, Ellipse, Stage, Text, Transformer } from "react-konva";
@@ -48,8 +48,16 @@ function getTextHintColor(slide: Slide) {
   return (r * 0.299 + g * 0.587 + b * 0.114) > 0.62 ? "#334155" : "#F8FAFC";
 }
 
-export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle; onFollowPrototype?: (id: string, transition?: PrototypeTransition) => void }) {
+export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, presentationCrop, presentationGuides }: {
+  stroke: StrokeStyle;
+  onFollowPrototype?: (id: string, transition?: PrototypeTransition) => void;
+  presentationZoom?: number;
+  presentationCrop?: number;
+  presentationGuides?: "standard" | "feed" | "story";
+}) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const marqueeStart = useRef<{ id: number; x: number; y: number; selection: string[]; moving: boolean } | undefined>(undefined);
+  const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number }>();
   const stageRef = useRef<Konva.Stage>(null);
   const trRef = useRef<Konva.Transformer>(null);
   const selectedNode = useRef<Konva.Node | null>(null);
@@ -58,7 +66,21 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
   const [editingId, setEditingId] = useState<string | null>(null);
   const boundNodes = useRef<Record<string, Konva.Node | null>>({});
   const dragStart = useRef<Record<string, { x: number; y: number }>>({});
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; ids: string[]; target: "layer" | "background" } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; ids: string[]; overlapping?: CanvasLayer[]; target: "layer" | "background" } | null>(null);
+  const replaceImageInput = useRef<HTMLInputElement>(null);
+  const replaceTarget = useRef<{ pageId: string; id: string } | undefined>(undefined);
+  const [replaceError, setReplaceError] = useState("");
+  const [spacing, setSpacing] = useState<{ x: number; y: number; horizontal: boolean; distance: number; length: number }[]>([]);
+  useEffect(() => {
+    const clear = () => setSpacing(current => current.length ? [] : current);
+    const release = (event: KeyboardEvent) => { if (event.key === "Alt") clear(); };
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", clear);
+    };
+  }, []);
 
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isSpaceDown, setIsSpaceDown] = useState(false);
@@ -132,6 +154,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
   const updateSlide = useEditorStore((s) => s.updateSlide);
   const activeTool = useEditorStore((state) => state.activeTool);
   const canPan = isSpaceDown || activeTool === "hand";
+  const locked = (layer: CanvasLayer) => layerIsLocked(layer, layersById);
   const addFrame = useEditorStore((state) => state.addFrame);
   const setActiveTool = useEditorStore((state) => state.setActiveTool);
   const addComment = useEditorStore((state) => state.addComment);
@@ -160,8 +183,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     const el = wrapRef.current;
     if (!el) return;
     const updateSize = () => {
-      const rect = el.getBoundingClientRect();
-      setSize({ w: rect.width, h: rect.height });
+      setSize({ w: el.clientWidth, h: el.clientHeight });
     };
     updateSize();
     if (typeof ResizeObserver === "undefined") {
@@ -175,14 +197,24 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     return () => ro.disconnect();
   }, []);
 
-  const baseScale = slide ? Math.min(size.w / slide.width, size.h / slide.height, 1) : 1;
-  const scale = baseScale * zoom;
-  const stageW = slide ? slide.width * scale : size.w;
-  const stageH = slide ? slide.height * scale : size.h;
+  const presenting = presentationZoom !== undefined;
+  const cropWidth = slide && presentationCrop ? Math.min(slide.width, slide.height * presentationCrop) : slide?.width;
+  const cropHeight = slide && presentationCrop ? Math.min(slide.height, slide.width / presentationCrop) : slide?.height;
+  const baseScale = cropWidth && cropHeight ? Math.min(size.w / cropWidth, size.h / cropHeight, 1) : 1;
+  const scale = baseScale * (presentationZoom ?? zoom);
+  const stageW = cropWidth ? cropWidth * scale : size.w;
+  const stageH = cropHeight ? cropHeight * scale : size.h;
   const offset = {
-    x: (size.w - stageW) / 2 + pan.x,
-    y: (size.h - stageH) / 2 + pan.y,
+    x: presenting ? Math.max(0, (size.w - stageW) / 2) : (size.w - stageW) / 2 + pan.x,
+    y: presenting ? Math.max(0, (size.h - stageH) / 2) : (size.h - stageH) / 2 + pan.y,
   };
+
+  useEffect(() => {
+    if (!presenting || !wrapRef.current) return;
+    const el = wrapRef.current;
+    el.scrollLeft = Math.max(0, (stageW - size.w) / 2);
+    el.scrollTop = Math.max(0, (stageH - size.h) / 2);
+  }, [presentationZoom, presenting, stageW, stageH, size.w, size.h]);
 
   useEffect(() => {
     setStudioStage(stageRef.current);
@@ -198,7 +230,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
   useEffect(() => {
     const tr = trRef.current;
     if (!tr) return;
-    const nodes = selectedLayers.filter((layer) => !layer.locked && layer.visible !== false)
+    const nodes = selectedLayers.filter((layer) => !layerIsLocked(layer, layersById) && layer.visible !== false)
       .map((layer) => layer.id)
       .map((id) => boundNodes.current[id])
       .filter(Boolean) as Konva.Node[];
@@ -209,7 +241,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     }
     tr.nodes(nodes);
     tr.getLayer()?.batchDraw();
-  }, [selectedLayers, selectedLayerIds, hideUi, editingId]);
+  }, [selectedLayers, selectedLayerIds, hideUi, editingId, layersById]);
 
   const watermark = slide?.watermark;
   const brandName = watermark?.brandName?.trim();
@@ -319,12 +351,12 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     const updates = Object.entries(dragStart.current).flatMap(([id, origin]) => {
       const node = boundNodes.current[id];
       const layer = slide?.layers.find(item => item.id === id);
-      if (!node || !layer || layer.locked) return [];
+      if (!node || !layer || layerIsLocked(layer, layersById)) return [];
       return [{ id, patch: { x: layer.x + node.x() - origin.x, y: layer.y + node.y() - origin.y } }];
     });
     updateLayers(updates);
     dragStart.current = {};
-  }, [slide, updateLayers]);
+  }, [slide, layersById, updateLayers]);
 
   const onTransformerEnd = useCallback(() => {
     const tr = trRef.current;
@@ -368,7 +400,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
   }, [slide, updateLayer]);
 
   const onWheel = (event: Konva.KonvaEventObject<WheelEvent>) => {
-    if (!selected || !isImageLayer(selected)) return;
+    if (presenting || !selected || !isImageLayer(selected)) return;
     event.evt.preventDefault();
     const currentCrop = selected.crop ?? { x: 0.5, y: 0.5, zoom: 1 };
     const next = Math.min(4, Math.max(1, currentCrop.zoom + (event.evt.deltaY > 0 ? -0.08 : 0.08)));
@@ -400,7 +432,39 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     }
     if (!selectedIds.has(id)) selectLayer(id);
     const ids = selectedIds.has(id) ? selectedLayerIds : [id];
-    setContextMenu({ x: event.evt.clientX, y: event.evt.clientY, ids, target: "layer" });
+    const stage = stageRef.current;
+    const art = stage?.container().getBoundingClientRect();
+    const point = art && { x: (event.evt.clientX - art.left) / scale, y: (event.evt.clientY - art.top) / scale };
+    const overlapping = point && stage && [...renderLayers].reverse().filter(layer => {
+      const node = boundNodes.current[layer.id];
+      if (!node?.isVisible() || locked(layer)) return false;
+      const inside = (node: Konva.Node) => {
+        const box = node.getClientRect({ relativeTo: stage, skipShadow: true });
+        return point.x >= box.x && point.y >= box.y && point.x <= box.x + box.width && point.y <= box.y + box.height;
+      };
+      return inside(node) && frameAncestors(layer, layersById).every(parent => {
+        const clip = boundNodes.current[parent.id];
+        return !parent.clipContent || Boolean(clip && inside(clip));
+      });
+    });
+    setContextMenu({ x: event.evt.clientX, y: event.evt.clientY, ids, target: "layer", overlapping: overlapping || [] });
+  };
+
+  const zoomToSelection = (ids: string[]) => {
+    const stage = stageRef.current;
+    if (!stage || !baseScale || !size.w || !size.h || !slide) return;
+    const boxes = ids.flatMap(id => {
+      const node = boundNodes.current[id];
+      return node?.isVisible() ? [node.getClientRect({ relativeTo: stage, skipShadow: true })] : [];
+    });
+    if (!boxes.length) return;
+    const left = Math.min(...boxes.map(box => box.x)), top = Math.min(...boxes.map(box => box.y));
+    const right = Math.max(...boxes.map(box => box.x + box.width)), bottom = Math.max(...boxes.map(box => box.y + box.height));
+    const next = Math.min(2.5, Math.max(0.4, Math.min(size.w * 0.85 / Math.max(1, right - left),
+      size.h * 0.85 / Math.max(1, bottom - top)) / baseScale));
+    setPan({ x: (slide.width - left - right) * next * baseScale / 2,
+      y: (slide.height - top - bottom) * next * baseScale / 2 });
+    useEditorStore.getState().setZoom(next);
   };
 
   const beginTextFromHint = () => {
@@ -469,6 +533,10 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
   const menuActions: CanvasMenuAction[] = !contextMenu ? [] : contextMenu.target === "background" ? [
     { label: "Remove background image", icon: "remove-background", danger: true, onSelect: () => updateSlide({ background: { kind: "solid", color: "#1C1917" } }) },
   ] : [
+    { label: "Zoom to selection", icon: "zoom", onSelect: () => zoomToSelection(contextMenu.ids) },
+    ...(contextMenu.overlapping && contextMenu.overlapping.length > 1 ? contextMenu.overlapping.map(layer => ({
+      label: `Select ${layer.name || layer.type}`, icon: "select" as const, onSelect: () => selectLayer(layer.id),
+    })) : []),
     ...(groupableLayers(slide?.layers ?? [], contextMenu.ids).length ? [{
       label: "Group selection", icon: "group" as const, onSelect: () => useEditorStore.getState().groupLayers(contextMenu.ids),
     }] : []),
@@ -482,6 +550,13 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     { label: "Bring to Front", icon: "front", onSelect: () => moveLayers(contextMenu.ids, "top") },
     { label: "Send to Back", icon: "back", onSelect: () => moveLayers(contextMenu.ids, "bottom") },
     ...(contextImage ? [{ label: "Set as page background", icon: "image" as const, onSelect: () => setImageAsBackground(contextImage.id) }] : []),
+    ...(contextImage && slide && isImageLayer(contextImage) && !locked(contextImage) && !contextImage.videoAssetId ? [{
+      label: "Replace image in place", icon: "image" as const, onSelect: () => {
+        replaceTarget.current = { pageId: slide.id, id: contextImage.id };
+        setReplaceError("");
+        replaceImageInput.current?.click();
+      },
+    }] : []),
     { label: "Delete", icon: "delete", danger: true, onSelect: () => deleteLayer(contextMenu.ids) },
   ];
 
@@ -492,7 +567,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
   };
 
   const getLayerCursor = (layer: CanvasLayer) => {
-    if (layer.locked) return "not-allowed";
+    if (locked(layer)) return "not-allowed";
     if (cleanView && layer.prototypeTargetSlideId) return "pointer";
     if (isTextLayer(layer)) return "text";
     return "move";
@@ -578,7 +653,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
         shadowOpacity={hasShadow(layer) ? layer.shadowOpacity ?? 0.32 : 0}
         shadowOffsetX={layer.shadowOffsetX ?? 0}
         shadowOffsetY={layer.shadowOffsetY ?? (layer.shadow ? layer.shadow * 0.35 : 0)}
-        draggable={!hideUi && !layer.locked && !slide.autoLayout}
+        draggable={!hideUi && !locked(layer) && !slide.autoLayout}
         onClick={(event) => {
           event.cancelBubble = true;
           selectOrFollowPrototypeLink(layer.id, event.evt.shiftKey, event.evt.ctrlKey || event.evt.metaKey);
@@ -624,7 +699,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
         shadowOpacity={hasShadow(layer) ? layer.shadowOpacity ?? 0.32 : 0}
         shadowOffsetX={layer.shadowOffsetX ?? 0}
         shadowOffsetY={layer.shadowOffsetY ?? (layer.shadow ? layer.shadow * 0.35 : 0)}
-        draggable={!hideUi && !layer.locked && !slide.autoLayout}
+        draggable={!hideUi && !locked(layer) && !slide.autoLayout}
         onClick={(event) => {
           event.cancelBubble = true;
           selectOrFollowPrototypeLink(layer.id, event.evt.shiftKey, event.evt.ctrlKey || event.evt.metaKey);
@@ -665,11 +740,11 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
         setEditingId(null);
       }}
       onCrop={(crop) => updateLayer(layer.id, { crop })}
-      onUseAsBackground={() => { if (!hideUi && !layer.locked && !enterChild(layer.id)) setImageAsBackground(layer.id); }}
+      onUseAsBackground={() => { if (!hideUi && !locked(layer) && !enterChild(layer.id)) setImageAsBackground(layer.id); }}
       bindNode={(node) => {
         boundNodes.current[layer.id] = node;
       }}
-      draggable={!hideUi && !layer.locked && !slide.autoLayout}
+      draggable={!hideUi && !locked(layer) && !slide.autoLayout}
       onDragStart={() => onLayerDragStart(layer.id)}
       onDragMove={(node) => onLayerDragMove(node, layer.id)}
       onDragEnd={() => onLayerDragEnd()}
@@ -711,7 +786,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
         shadowOffsetX={layer.shadowOffsetX ?? 0}
         shadowOffsetY={layer.shadowOffsetY ?? (layer.shadow ? layer.shadow * 0.35 : 0)}
         rotation={layer.rotation}
-      draggable={!hideUi && !layer.locked && !slide.autoLayout}
+      draggable={!hideUi && !locked(layer) && !slide.autoLayout}
         ref={(node: Konva.Node | null) => {
           boundNodes.current[layer.id] = node;
           if (selectedIds.has(layer.id) && node) selectedNode.current = node;
@@ -725,8 +800,8 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
           selectOrFollowPrototypeLink(layer.id);
           setEditingId(null);
         }}
-        onDblClick={() => { if (!enterChild(layer.id) && !hideUi && !layer.locked) setEditingId(layer.id); }}
-        onDblTap={() => { if (!enterChild(layer.id) && !hideUi && !layer.locked) setEditingId(layer.id); }}
+        onDblClick={() => { if (!enterChild(layer.id) && !hideUi && !locked(layer)) setEditingId(layer.id); }}
+        onDblTap={() => { if (!enterChild(layer.id) && !hideUi && !locked(layer)) setEditingId(layer.id); }}
         onDragStart={() => onLayerDragStart(layer.id)}
         onDragMove={(event) => onLayerDragMove(event.target, layer.id)}
         onDragEnd={() => onLayerDragEnd()}
@@ -777,12 +852,36 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
     <div
       ref={wrapRef}
       aria-label="Canvas workspace"
+      aria-keyshortcuts="[ ] 2 Shift+F10"
+      onKeyDown={event => {
+        if (event.target !== event.currentTarget || presenting || event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === "[" || event.key === "]") {
+          const choices = [...renderLayers].reverse().filter(layer => layer.visible !== false && !locked(layer));
+          if (!choices.length) return;
+          const index = choices.findIndex(layer => layer.id === selectedLayerIds[0]);
+          const next = index < 0 ? (event.key === "]" ? 0 : choices.length - 1)
+            : (index + (event.key === "]" ? 1 : choices.length - 1)) % choices.length;
+          event.preventDefault();
+          selectLayer(choices[next].id);
+        }
+        if (event.key === "2" && selectedLayerIds.length) {
+          event.preventDefault();
+          zoomToSelection(selectedLayerIds);
+        }
+        if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && selectedLayerIds.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          const rect = event.currentTarget.getBoundingClientRect();
+          setContextMenu({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, ids: selectedLayerIds, target: "layer" });
+        }
+      }}
       onPointerDown={event => {
         if (event.target === event.currentTarget && event.button === 0 && !canPan && !hideUi) {
           selectLayer(null); setEditingId(null);
         }
       }}
-      className={`relative h-full w-full overflow-hidden transition-colors ${
+      tabIndex={0}
+      className={`relative h-full w-full ${presenting ? "overflow-auto [scrollbar-width:none]" : "overflow-hidden"} transition-colors ${
         canPan && !hideUi ? "touch-none select-none cursor-grab active:cursor-grabbing" : ""
       } ${
         isDragOver ? "ring-2 ring-inset ring-sky-500 bg-sky-500/5" : ""
@@ -794,19 +893,97 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
           e.currentTarget.setPointerCapture(e.pointerId);
           isDraggingPan.current = true;
           panStart.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+          return;
         }
+        if (hideUi || canPan || activeTool !== "move" || e.button !== 0 || !e.isPrimary || e.pointerType === "touch") return;
+        if ((e.target as HTMLElement).closest("button,input,textarea,[contenteditable=true]")) return;
+        const stage = stageRef.current;
+        const art = stage?.container().getBoundingClientRect();
+        const hit = art && stage?.getIntersection({ x: e.clientX - art.left, y: e.clientY - art.top });
+        if (hit && !hit.findAncestor(".page-background", true)) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        marqueeStart.current = { id: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top, moving: false,
+          selection: e.shiftKey ? useEditorStore.getState().selectedLayerIds : [] };
       }}
       onPointerMove={(e) => {
+        if (e.altKey && !e.buttons && !hideUi && activeTool === "move" && selectedLayerIds.length === 1) {
+          const stage = stageRef.current;
+          const origin = stage?.container().getBoundingClientRect();
+          const workspace = e.currentTarget.getBoundingClientRect();
+          const source = boundNodes.current[selectedLayerIds[0]];
+          const hit = stage && origin && stage.getIntersection({ x: e.clientX - origin.left, y: e.clientY - origin.top });
+          const target = hit?.findAncestor((node: Konva.Node) => layersById.has(node.id()), true);
+          if (stage && origin && source && target && source !== target) {
+            const a = source.getClientRect({ relativeTo: stage, skipShadow: true });
+            const b = target.getClientRect({ relativeTo: stage, skipShadow: true });
+            const horizontal = b.x >= a.x + a.width ? [a.x + a.width, b.x] : [b.x + b.width, a.x];
+            const vertical = b.y >= a.y + a.height ? [a.y + a.height, b.y] : [b.y + b.height, a.y];
+            const left = origin.left - workspace.left, top = origin.top - workspace.top;
+            setSpacing([
+              ...(horizontal[1] > horizontal[0] ? [{ x: left + horizontal[0] * scale,
+                y: top + (b.y + b.height / 2) * scale, horizontal: true,
+                distance: horizontal[1] - horizontal[0], length: (horizontal[1] - horizontal[0]) * scale }] : []),
+              ...(vertical[1] > vertical[0] ? [{ x: left + (b.x + b.width / 2) * scale,
+                y: top + vertical[0] * scale, horizontal: false,
+                distance: vertical[1] - vertical[0], length: (vertical[1] - vertical[0]) * scale }] : []),
+            ]);
+          } else if (spacing.length) setSpacing([]);
+        } else if (spacing.length) setSpacing([]);
         if (isDraggingPan.current && e.currentTarget.hasPointerCapture(e.pointerId)) {
           setPan({
             x: e.clientX - panStart.current.x,
             y: e.clientY - panStart.current.y,
           });
         }
+        const start = marqueeStart.current;
+        if (!start || start.id !== e.pointerId) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const x = e.clientX - rect.left, y = e.clientY - rect.top;
+        if (!start.moving) {
+          if (Math.hypot(x - start.x, y - start.y) < 5) return;
+          start.moving = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        setMarquee({ x: Math.min(x, start.x), y: Math.min(y, start.y), width: Math.abs(x - start.x), height: Math.abs(y - start.y) });
+      }}
+      onPointerUp={event => {
+        const start = marqueeStart.current;
+        marqueeStart.current = undefined;
+        setMarquee(undefined);
+        const stage = stageRef.current;
+        if (!start?.moving || !stage || !scale || !slide) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const art = stage.container().getBoundingClientRect();
+        const endX = event.clientX - rect.left, endY = event.clientY - rect.top;
+        const left = (rect.left + Math.min(start.x, endX) - art.left) / scale;
+        const top = (rect.top + Math.min(start.y, endY) - art.top) / scale;
+        const right = left + Math.abs(endX - start.x) / scale;
+        const bottom = top + Math.abs(endY - start.y) / scale;
+        const intersect = endX < start.x;
+        const hits = slide.layers.filter(layer => {
+          if (layer.visible === false || locked(layer) || frameAncestors(layer, layersById).some(parent => parent.visible === false)) return false;
+          const node = boundNodes.current[layer.id];
+          if (!node?.isVisible()) return false;
+          const box = node.getClientRect({ relativeTo: stage, skipShadow: true });
+          return intersect ? box.x < right && box.x + box.width > left && box.y < bottom && box.y + box.height > top
+            : box.x >= left && box.x + box.width <= right && box.y >= top && box.y + box.height <= bottom;
+        }).map(layer => frameAncestors(layer, layersById).filter(isGroup).at(-1)?.id ?? layer.id);
+        const selection = new Set([...start.selection, ...hits]);
+        selectLayers([...selection].filter(id => {
+          const layer = layersById.get(id);
+          return !layer || !frameAncestors(layer, layersById).some(parent => selection.has(parent.id));
+        }));
+      }}
+      onPointerLeave={() => {
+        if (spacing.length) setSpacing([]);
+        if (!marqueeStart.current?.moving) marqueeStart.current = undefined;
       }}
       onLostPointerCapture={() => {
         isDraggingPan.current = false;
+        marqueeStart.current = undefined;
+        setMarquee(undefined);
       }}
+      onPointerCancel={() => { marqueeStart.current = undefined; setMarquee(undefined); }}
       onDragOver={(event) => {
         event.preventDefault();
         setIsDragOver(true);
@@ -815,6 +992,7 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
       onDrop={async (event) => {
         event.preventDefault();
         event.stopPropagation();
+        if (presenting) return;
         setIsDragOver(false);
         const templateId = event.dataTransfer.getData("text/template-id");
         if (templateId) {
@@ -848,6 +1026,8 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
           ref={stageRef}
           width={stageW}
           height={stageH}
+          x={presentationCrop ? (stageW - slide.width * scale) / 2 : 0}
+          y={presentationCrop ? (stageH - slide.height * scale) / 2 : 0}
           scaleX={scale}
           scaleY={scale}
           onPointerDown={(event) => {
@@ -995,6 +1175,15 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
             )}
           </Layer>
         </Stage>
+        {presentationGuides && (() => {
+          const safe = safeGuideBounds(presentationGuides, stageW, stageH);
+          return <div data-preview-guide aria-label={safe.label} className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="absolute border border-dashed border-white/90 shadow-[0_0_0_300vmax_rgba(6,10,23,0.38)]"
+              style={{ left: safe.x, top: safe.y, width: safe.width, height: safe.height }}>
+              <span className="absolute left-1 top-1 rounded bg-black/75 px-1.5 py-1 text-[10px] text-white">{safe.label}</span>
+            </div>
+          </div>;
+        })()}
         {!hideUi && !isSpaceDown && isDrawingTool(activeTool) && <DrawingSurface key={slide.id + activeTool} tool={activeTool} style={stroke} scale={scale} />}
         {!hideUi && !isSpaceDown && (activeTool === "frame" || activeTool === "comments") && (
           <div className="absolute inset-0 cursor-crosshair touch-none"
@@ -1047,6 +1236,29 @@ export function StageCanvas({ stroke, onFollowPrototype }: { stroke: StrokeStyle
         <button type="button" onClick={() => setCommentPoint(null)}>Cancel</button>
       </form>}
       {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} actions={menuActions} onClose={() => setContextMenu(null)} />}
+      <input ref={replaceImageInput} type="file" accept="image/*" hidden onChange={async event => {
+        const file = event.currentTarget.files?.[0], target = replaceTarget.current;
+        event.currentTarget.value = "";
+        if (!file || !target) return;
+        try {
+          const image = await ingestImage(file);
+          const state = useEditorStore.getState();
+          if (state.selectedSlideId !== target.pageId) return;
+          state.registerAsset(image.id, { url: image.previewUrl, width: image.width, height: image.height, name: file.name });
+          state.updateLayer(target.id, { assetId: image.id });
+        } catch {
+          setReplaceError("Could not replace the image. Choose a supported image file.");
+        }
+      }} />
+      {replaceError && <div role="alert" className="absolute bottom-3 left-3 rounded bg-[var(--bg-surface)] p-2 text-xs">{replaceError}</div>}
+      {spacing.map(guide => <div key={String(guide.horizontal)} className="pointer-events-none absolute z-20 bg-pink-500"
+        style={{ left: guide.x, top: guide.y, width: guide.horizontal ? guide.length : 1, height: guide.horizontal ? 1 : guide.length }}>
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-pink-700 px-1 text-[10px] text-white">
+          {Math.round(guide.distance * 10) / 10} px
+        </span>
+      </div>)}
+      {marquee && <div aria-label="Selection rectangle" className="pointer-events-none absolute z-20 border border-sky-400 bg-sky-500/15"
+        style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
       {editingLayer && (
         <TextEditor
           layer={editingLayer}

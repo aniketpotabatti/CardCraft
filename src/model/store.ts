@@ -1,12 +1,12 @@
 import { remapPaintSources } from "./paints";
 import { continuesSliderDrag } from "./slider-history";
-import { addToFrameTree, groupableLayers, groupTransform, isGroup, maskCandidate, subtreeIds, orderedLayers } from "./frames";
+import { addToFrameTree, frameAncestors, groupableLayers, groupTransform, isFrame, isGroup, layerIsLocked, maskCandidate, subtreeIds, orderedLayers } from "./frames";
 import { isOutline, type DrawingTool } from "./drawing";
 import type { ShapeLayer, StrokeStyle } from "./types";
 import { temporal } from "zundo";
 import { create } from "zustand";
 import { nanoid } from "nanoid";
-import { deleteAsset as idbDeleteAsset, loadAllAssetMetadata, loadAllAssets, loadBrandKits, loadProject, saveAssetMetadata, saveBrandKits, saveProject } from "../lib/idb";
+import { deleteAsset as idbDeleteAsset, loadAllAssetMetadata, loadAllAssets, loadBrandKits, loadProject, loadProjects, loadReusableComponents, loadSnapshots, projectAssetIds, saveAssetMetadata, saveBrandKits, saveProject } from "../lib/idb";
 import type { AspectId, BrandKit, DesignComment, FigmaTool, Layer, LayoutId, Project, Slide, WatermarkSettings } from "./types";
 import { isImageLayer, isShapeLayer } from "./types";
 import {
@@ -31,7 +31,7 @@ import { assetSource, type UnsplashAttribution } from "../lib/asset-source";
 import { aspectById } from "./presets";
 import { imageSlots, textSlots } from "./layouts";
 import type { SafeGuidePreset } from "./safe-guides";
-import { readStoredValue, writeStoredValue } from "../lib/safe-storage";
+import { readStoredJson, readStoredValue, writeStoredValue } from "../lib/safe-storage";
 import { isProjectDocument, MAX_PROJECT_PAGES } from "./validation";
 
 // Maximum time (ms) to wait for each IndexedDB read during hydration.
@@ -111,11 +111,14 @@ interface EditorActions {
   selectLayers: (ids: string[]) => void;
   toggleLayer: (id: string) => void;
   addSlide: () => void;
-  duplicateActiveSlide: () => void;
+  duplicateActiveSlide: (id?: string) => void;
   deleteSlide: (id: string) => void;
+  restoreDeletedPage: (id: string) => void;
+  renamePage: (id: string, name: string) => void;
   reorderSlides: (from: number, to: number) => void;
   updateSlide: (patch: Partial<Slide>) => void;
   setPageSection: (id: string, name: string) => void;
+  arrangePageSection: (name: string, action: "duplicate" | "up" | "down") => void;
   appendGeneratedPages: (pages: Slide[]) => void;
   addProjectFont: (font: { family: string; assetId: string }) => void;
   saveDesignVariable: (variable: DesignVariable) => void;
@@ -144,10 +147,11 @@ interface EditorActions {
   loadTemplate: (templateId: string, pageIndex?: number) => void;
   loadSlideTemplate: (slide: Slide) => void;
   setZoom: (zoom: number) => void;
-  deleteAsset: (id: string) => void;
+  deleteAsset: (id: string) => Promise<boolean>;
   deleteLayer: (id: string | string[]) => void;
   duplicateLayer: (id: string | string[]) => void;
-  placeLayers: (layers: Layer[]) => void;
+  placeLayers: (layers: Layer[], inPlace?: boolean, foreignProject?: boolean) => void;
+  reparentLayers: (ids: string[], parentId?: string) => void;
   groupLayers: (ids: string[]) => void;
   maskLayers: (ids: string[]) => void;
   combineSelectedShapes: (ids: string[], operation: ShapeOperation) => boolean;
@@ -456,6 +460,38 @@ export const useEditorStore = create<Store>()(
         set({ hintDismissed: true });
       },
       selectSlide: (id) => set({ selectedSlideId: id, selectedLayerIds: [] }),
+      arrangePageSection: (name, action) => set(state => {
+        const pages = state.project.slides;
+        const members = pages.filter(page => page.section === name);
+        if (!members.length) return state;
+        const remaining = pages.filter(page => page.section !== name);
+        const first = pages.indexOf(members[0]);
+        const last = pages.indexOf(members[members.length - 1]);
+        let slides: Slide[];
+        if (action === "duplicate") {
+          if (pages.length + members.length > MAX_PROJECT_PAGES) return state;
+          let copyName = name.slice(0, 65) + " copy";
+          for (let suffix = 2; pages.some(page => page.section === copyName); suffix++) copyName = name.slice(0, 65) + ` copy ${suffix}`;
+          const copies = members.map(page => ({ ...duplicateSlide(page), section: copyName }));
+          const ids = new Map(members.map((page, index) => [page.id, copies[index].id]));
+          for (const copy of copies) copy.layers = copy.layers.map(layer => ({
+            ...layer, prototypeTargetSlideId: ids.get(layer.prototypeTargetSlideId ?? "") ?? layer.prototypeTargetSlideId,
+          }));
+          slides = [...pages.slice(0, last + 1), ...copies, ...pages.slice(last + 1)];
+        } else {
+          const neighbor = action === "up" ? pages[first - 1] : pages[last + 1];
+          if (!neighbor) return state;
+          let index = remaining.indexOf(neighbor);
+          if (action === "up") {
+            while (neighbor.section && index > 0 && remaining[index - 1].section === neighbor.section) index--;
+          } else {
+            index++;
+            while (neighbor.section && remaining[index]?.section === neighbor.section) index++;
+          }
+          slides = [...remaining.slice(0, index), ...members, ...remaining.slice(index)];
+        }
+        return { project: syncCounters({ ...state.project, slides, updatedAt: Date.now() }) };
+      }),
       setPageSection: (id, name) => set(state => {
         const page = state.project.slides.find(slide => slide.id === id);
         const section = name.trim().slice(0, 80) || undefined;
@@ -492,13 +528,14 @@ export const useEditorStore = create<Store>()(
         const value = variableId || undefined;
         return { project: applyDesignVariables(patchActiveSlide(state.project, state.selectedSlideId, slide => {
           if (!layerId) return { ...slide, [key]: value };
-          return { ...slide, layers: slide.layers.map(layer => layer.id === layerId && !layer.locked ? { ...layer, [key]: value } : layer) };
+          const byId = new Map(slide.layers.map(layer => [layer.id, layer]));
+          return { ...slide, layers: slide.layers.map(layer => layer.id === layerId && !layerIsLocked(layer, byId) ? { ...layer, [key]: value } : layer) };
         })) };
       }),
       publishComponent: (rootId, name, variantName) => set(state => {
         const selected = activeSlide(state);
         const root = selected?.layers.find(layer => layer.id === rootId);
-        if (!selected || !root || !isGroup(root) || root.locked) return state;
+        if (!selected || !root || !isGroup(root) || layerIsLocked(root, new Map(selected.layers.map(layer => [layer.id, layer])))) return state;
         const collection = state.project.components ?? [];
         const existing = collection.find(item => item.id === root.componentLink?.id);
         const prior = existing?.variants.find(item => item.id === root.componentLink?.variantId);
@@ -551,7 +588,9 @@ export const useEditorStore = create<Store>()(
         const component = state.project.components?.find(item => item.id === root?.componentLink?.id);
         const prior = component?.variants.find(item => item.id === root?.componentLink?.variantId);
         const next = component?.variants.find(item => item.id === variantId);
-        if (!page || !root || !prior || !next || next === prior || root.locked) return state;
+        if (!page || !root || !prior || !next || next === prior) return state;
+        const byId = new Map(page.layers.map(layer => [layer.id, layer]));
+        if (layerIsLocked(root, byId) || [...subtreeIds(page.layers, [root.id])].some(id => byId.get(id)?.locked)) return state;
         return { project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(slide =>
           slide.id === page.id ? updateComponentInstance(page, root, prior, next) : slide) } };
       }),
@@ -596,6 +635,7 @@ export const useEditorStore = create<Store>()(
 
       addSlide: () =>
         set((state) => {
+          if (state.project.slides.length >= MAX_PROJECT_PAGES) return state;
           const current = state.project.slides.find((slide) => slide.id === state.selectedSlideId);
           let slide = createSlide(current?.aspect ?? "ig-portrait");
           if (current) {
@@ -619,34 +659,55 @@ export const useEditorStore = create<Store>()(
           return { project, selectedSlideId: slide.id, selectedLayerIds: [] };
         }),
 
-      duplicateActiveSlide: () =>
+      duplicateActiveSlide: (id) =>
         set((state) => {
-          const current = state.project.slides.find((slide) => slide.id === state.selectedSlideId);
-          if (!current) return state;
-          const copy = { ...duplicateSlide(current), name: (current.name || "Page") + " copy" };
+          const current = state.project.slides.find((slide) => slide.id === (id ?? state.selectedSlideId));
+          if (!current || state.project.slides.length >= MAX_PROJECT_PAGES) return state;
+          const copy = { ...duplicateSlide(current), name: (current.name || "Page").slice(0, 251) + " copy" };
           const index = state.project.slides.findIndex((slide) => slide.id === current.id);
           const slides = [...state.project.slides];
           slides.splice(index + 1, 0, copy);
           const project = syncCounters({ ...state.project, slides, updatedAt: Date.now() });
-          return { project, selectedSlideId: copy.id };
+          return { project, selectedSlideId: copy.id, selectedLayerIds: [] };
         }),
 
       deleteSlide: (id) =>
         set((state) => {
           if (state.project.slides.length === 1) return state;
+          const index = state.project.slides.findIndex(page => page.id === id);
+          if (index < 0) return state;
+          const page = state.project.slides[index];
           const slides = state.project.slides.filter((slide) => slide.id !== id);
           const selectedSlideId =
-            state.selectedSlideId === id ? slides[Math.max(0, slides.length - 1)].id : state.selectedSlideId;
+            state.selectedSlideId === id ? slides[Math.min(index, slides.length - 1)].id : state.selectedSlideId;
           return {
-            project: syncCounters({ ...state.project, slides, updatedAt: Date.now() }),
+            project: syncCounters({ ...state.project, slides, updatedAt: Date.now(),
+              deletedPages: [{ page, index, deletedAt: Date.now() }, ...(state.project.deletedPages ?? [])] }),
             selectedSlideId,
-            selectedLayerIds: [],
+            selectedLayerIds: state.selectedSlideId === id ? [] : state.selectedLayerIds,
           };
         }),
+
+      restoreDeletedPage: id => set(state => {
+        const entry = state.project.deletedPages?.find(item => item.page.id === id);
+        if (!entry || state.project.slides.length >= MAX_PROJECT_PAGES || state.project.slides.some(page => page.id === id)) return state;
+        const slides = [...state.project.slides];
+        slides.splice(Math.min(entry.index, slides.length), 0, entry.page);
+        return { selectedSlideId: id, selectedLayerIds: [], project: syncCounters({ ...state.project, slides,
+          deletedPages: state.project.deletedPages?.filter(item => item.page.id !== id), updatedAt: Date.now() }) };
+      }),
+
+      renamePage: (id, name) => set(state => {
+        const value = name.trim().slice(0, 256);
+        if (!value || !state.project.slides.some(page => page.id === id && page.name !== value)) return state;
+        return { project: { ...state.project, updatedAt: Date.now(),
+          slides: state.project.slides.map(page => page.id === id ? { ...page, name: value } : page) } };
+      }),
 
       reorderSlides: (from, to) =>
         set((state) => {
           const slides = [...state.project.slides];
+          if (!Number.isInteger(from) || !Number.isInteger(to) || !slides[from] || !slides[to] || from === to) return state;
           const [moved] = slides.splice(from, 1);
           slides.splice(to, 0, moved);
           return { project: syncCounters({ ...state.project, slides, updatedAt: Date.now() }) };
@@ -724,16 +785,26 @@ export const useEditorStore = create<Store>()(
         })),
 
       updateLayer: (id, patch, slideId) =>
-        set((state) => ({
-          project: patchActiveSlide(state.project, slideId ?? state.selectedSlideId, (slide) => ({
+        set((state) => {
+          const page = state.project.slides.find(slide => slide.id === (slideId ?? state.selectedSlideId));
+          const layer = page?.layers.find(item => item.id === id);
+          if (!layer || !page || (layerIsLocked(layer, new Map(page.layers.map(item => [item.id, item]))) &&
+            !Object.keys(patch).every(key => key === "visible" || key === "locked"))) return state;
+          return { project: patchActiveSlide(state.project, page.id, (slide) => ({
             ...slide,
             layers: slide.layers.map((layer) => (layer.id === id ? ({ ...layer, ...patch } as Layer) : layer)),
-          })),
-        })),
+          })) };
+        }),
 
       updateLayers: (updates) => set((state) => {
         if (!updates.length) return state;
-        const patches = new Map(updates.map(({ id, patch }) => [id, patch]));
+        const layers = activeSlide(state)?.layers ?? [];
+        const byId = new Map(layers.map(item => [item.id, item]));
+        const patches = new Map(updates.filter(({ id, patch }) => {
+          const item = byId.get(id);
+          return item && (!layerIsLocked(item, byId) || Object.keys(patch).every(key => key === "visible" || key === "locked"));
+        }).map(({ id, patch }) => [id, patch]));
+        if (!patches.size) return state;
         return {
           project: patchActiveSlide(state.project, state.selectedSlideId, (slide) => ({
             ...slide,
@@ -833,7 +904,7 @@ export const useEditorStore = create<Store>()(
         set((state) => {
           const slide = state.project.slides.find((item) => item.id === state.selectedSlideId);
           const image = slide?.layers.find((layer) => layer.id === layerId);
-          if (!slide || !image || !isImageLayer(image)) return state;
+          if (!slide || !image || !isImageLayer(image) || layerIsLocked(image, new Map(slide.layers.map(layer => [layer.id, layer])))) return state;
           return {
             selectedLayerIds: [],
             project: patchActiveSlide(state.project, slide.id, (current) => ({
@@ -857,21 +928,29 @@ export const useEditorStore = create<Store>()(
           return { assets: { ...state.assets, [id]: info } };
         }),
 
-      deleteAsset: (id) =>
-        set((state) => {
-          const inUse = state.project.slides.some((slide) =>
-            (slide.background.kind === "image" && slide.background.assetId === id)
-            || slide.layers.some((layer) => layer.type === "image" && layer.assetId === id),
-          );
-          if (inUse) return state;
-          const asset = state.assets[id];
-          if (asset?.url && asset.url.startsWith("blob:")) {
-            URL.revokeObjectURL(asset.url);
-          }
-          void idbDeleteAsset(id);
-          const { [id]: _, ...rest } = state.assets;
+      deleteAsset: async (id) => {
+        const [projects, components, snapshots] = await Promise.all([loadProjects(), loadReusableComponents(), loadSnapshots()]);
+        const temporalState = useEditorStore.temporal.getState();
+        const templates = readStoredJson<{ slide: Slide }[]>("cardcraft:template-library", []);
+        const state = get();
+        const references = [...projects, state.project, ...snapshots.map(item => item.project),
+          ...[...temporalState.pastStates, ...temporalState.futureStates].flatMap(item => item.project ? [item.project] : [])];
+        const usesAsset = (layers: Layer[]) => layers.some(layer =>
+          (layer.type === "image" && (layer.assetId === id || layer.videoAssetId === id)) ||
+          [...(layer.fills ?? []), ...(layer.strokes ?? [])].some(paint => paint.assetId === id || paint.posterId === id));
+        if (references.some(project => projectAssetIds(project).includes(id)) ||
+          components.some(component => Object.hasOwn(component.assets, id) || usesAsset(component.layers)) ||
+          (Array.isArray(templates) && templates.some(item => item?.slide && projectAssetIds({ ...state.project,
+            slides: [item.slide], deletedPages: [], components: [], fonts: [] }).includes(id)))) return false;
+        await idbDeleteAsset(id);
+        set(current => {
+          const asset = current.assets[id];
+          if (asset?.url.startsWith("blob:")) URL.revokeObjectURL(asset.url);
+          const { [id]: _, ...rest } = current.assets;
           return { assets: rest };
-        }),
+        });
+        return true;
+      },
 
       setZoom: (zoom) => set({ zoom: Math.min(2.5, Math.max(0.4, zoom)) }),
 
@@ -905,47 +984,41 @@ export const useEditorStore = create<Store>()(
           };
         }),
 
-      moveLayer: (id, direction) =>
-        set((state) => ({
-          project: patchActiveSlide(state.project, state.selectedSlideId, (slide) => {
-            const index = slide.layers.findIndex((layer) => layer.id === id);
-            if (index === -1) return slide;
-            const layers = [...slide.layers];
-            const [target] = layers.splice(index, 1);
-            if (direction === "top") layers.push(target);
-            else if (direction === "bottom") layers.unshift(target);
-            else if (direction === "up") layers.splice(Math.min(layers.length, index + 1), 0, target);
-            else if (direction === "down") layers.splice(Math.max(0, index - 1), 0, target);
-            return { ...slide, layers };
-          }),
-        })),
+      moveLayer: (id, direction) => get().moveLayers([id], direction),
 
-      moveLayers: (ids, direction) =>
-        set((state) => ({
-          project: patchActiveSlide(state.project, state.selectedSlideId, (slide) => {
-            const selected = new Set(ids);
-            const layers = [...slide.layers];
-            if (direction === "top" || direction === "bottom") {
-              const moving = layers.filter((layer) => selected.has(layer.id));
-              const remaining = layers.filter((layer) => !selected.has(layer.id));
-              return { ...slide, layers: direction === "top" ? [...remaining, ...moving] : [...moving, ...remaining] };
+      moveLayers: (ids, direction) => set(state => {
+        const page = activeSlide(state);
+        if (!page || !ids.length) return state;
+        const selected = new Set(ids);
+        const byId = new Map(page.layers.map(layer => [layer.id, layer]));
+        const siblings = new Map<string | undefined, Layer[]>();
+        for (const layer of page.layers) {
+          const sequence = siblings.get(layer.parentId);
+          if (sequence) sequence.push(layer); else siblings.set(layer.parentId, [layer]);
+        }
+        const moves = (layer: Layer) => selected.has(layer.id) && !layerIsLocked(layer, byId);
+        for (const [parent, sequence] of siblings) {
+          if (direction === "top" || direction === "bottom") {
+            const moving = sequence.filter(moves), others = sequence.filter(layer => !moves(layer));
+            siblings.set(parent, direction === "top" ? [...others, ...moving] : [...moving, ...others]);
+            continue;
+          }
+          const step = direction === "up" ? -1 : 1;
+          for (let index = step < 0 ? sequence.length - 2 : 1; index >= 0 && index < sequence.length; index += step) {
+            if (moves(sequence[index]) && !moves(sequence[index - step])) {
+              [sequence[index], sequence[index - step]] = [sequence[index - step], sequence[index]];
             }
-            if (direction === "up") {
-              for (let index = layers.length - 2; index >= 0; index--) {
-                if (selected.has(layers[index].id) && !selected.has(layers[index + 1].id)) {
-                  [layers[index], layers[index + 1]] = [layers[index + 1], layers[index]];
-                }
-              }
-            } else {
-              for (let index = 1; index < layers.length; index++) {
-                if (selected.has(layers[index].id) && !selected.has(layers[index - 1].id)) {
-                  [layers[index], layers[index - 1]] = [layers[index - 1], layers[index]];
-                }
-              }
-            }
-            return { ...slide, layers };
-          }),
-        })),
+          }
+        }
+        const positions = new Map<string | undefined, number>();
+        const layers = page.layers.map(layer => {
+          const index = positions.get(layer.parentId) ?? 0;
+          positions.set(layer.parentId, index + 1);
+          return siblings.get(layer.parentId)![index];
+        });
+        if (layers.every((layer, index) => layer === page.layers[index])) return state;
+        return { project: patchActiveSlide(state.project, page.id, current => ({ ...current, layers })) };
+      }),
 
       toggleLayer: (id) =>
         set((state) => {
@@ -958,7 +1031,15 @@ export const useEditorStore = create<Store>()(
       deleteLayer: (id) => {
         const ids = Array.isArray(id) ? id : [id];
         set((state) => {
-          const removed = subtreeIds(activeSlide(state)?.layers ?? [], ids);
+          const layers = activeSlide(state)?.layers ?? [];
+          const byId = new Map(layers.map(layer => [layer.id, layer]));
+          const removed = new Set(ids.flatMap(id => {
+            const root = byId.get(id);
+            if (!root || layerIsLocked(root, byId)) return [];
+            const branch = [...subtreeIds(layers, [id])];
+            return branch.some(child => byId.get(child)?.locked) ? [] : branch;
+          }));
+          if (!removed.size) return state;
           const remaining = state.selectedLayerIds.filter(i => !removed.has(i));
           return {
             selectedLayerIds: remaining,
@@ -977,7 +1058,9 @@ export const useEditorStore = create<Store>()(
           if (!slide) return state;
           const copies: Layer[] = [];
           const duplicatedGroups = new Map<string, string>();
-          const copiedIds = new Map([...subtreeIds(slide.layers, ids)].map(id => [id, nanoid()]));
+          const byId = new Map(slide.layers.map(layer => [layer.id, layer]));
+          const eligible = ids.filter(id => byId.has(id) && !layerIsLocked(byId.get(id)!, byId));
+          const copiedIds = new Map([...subtreeIds(slide.layers, eligible)].map(id => [id, nanoid()]));
           for (const layerId of copiedIds.keys()) {
             const layer = slide.layers.find((l) => l.id === layerId);
             if (layer) {
@@ -998,16 +1081,16 @@ export const useEditorStore = create<Store>()(
         });
       },
 
-      placeLayers: (layers) => set((state) => {
+      placeLayers: (layers, inPlace = false, foreignProject = false) => set((state) => {
         const slide = state.project.slides.find((item) => item.id === state.selectedSlideId);
-        if (!slide || !layers.length) return state;
+        if (!slide || !layers.length || slide.layers.length + layers.length > 1000) return state;
         const layerHeight = (layer: Layer) => isImageLayer(layer) || isShapeLayer(layer) ? layer.height : layer.fontSize * layer.lineHeight;
         const minX = Math.min(...layers.map((layer) => layer.x));
         const minY = Math.min(...layers.map((layer) => layer.y));
         const maxX = Math.max(...layers.map((layer) => layer.x + layer.width));
         const maxY = Math.max(...layers.map((layer) => layer.y + layerHeight(layer)));
-        const offsetX = (slide.width - (maxX - minX)) / 2 - minX;
-        const offsetY = (slide.height - (maxY - minY)) / 2 - minY;
+        const offsetX = inPlace ? 0 : (slide.width - (maxX - minX)) / 2 - minX;
+        const offsetY = inPlace ? 0 : (slide.height - (maxY - minY)) / 2 - minY;
         const groups = new Map<string, string>();
         const copiedIds = new Map(layers.map(layer => [layer.id, nanoid()]));
         const copies = layers.map((layer) => {
@@ -1020,12 +1103,31 @@ export const useEditorStore = create<Store>()(
             groupId: layer.groupId ? groups.get(layer.groupId) : undefined,
             x: layer.x + offsetX,
             y: layer.y + offsetY,
+            ...(foreignProject ? { componentLink: undefined, componentPartId: undefined, fillVariableId: undefined,
+              prototypeTargetSlideId: undefined } : {}),
           } as Layer;
         });
         return {
-          selectedLayerIds: copies.map((layer) => layer.id),
+          selectedLayerIds: copies.filter(layer => !layer.parentId).map(layer => layer.id),
           project: patchActiveSlide(state.project, slide.id, (current) => ({ ...current, layers: [...current.layers, ...copies] })),
         };
+      }),
+
+      reparentLayers: (ids, parentId) => set(state => {
+        const page = activeSlide(state);
+        if (!page) return state;
+        const byId = new Map(page.layers.map(layer => [layer.id, layer]));
+        const parent = parentId ? byId.get(parentId) : undefined;
+        if (parentId && (!parent || !isFrame(parent) || layerIsLocked(parent, byId))) return state;
+        const selected = new Set(ids);
+        const parentAncestors = new Set(parent ? [parent.id, ...frameAncestors(parent, byId).map(layer => layer.id)] : []);
+        const roots = orderedLayers(page.layers).filter(layer => selected.has(layer.id) &&
+          !layerIsLocked(layer, byId) && layer.parentId !== parentId &&
+          !frameAncestors(layer, byId).some(other => selected.has(other.id)) && !parentAncestors.has(layer.id));
+        if (!roots.length) return state;
+        const moved = new Map(roots.map(layer => [layer.id, { ...layer, parentId }]));
+        return { project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(current => current.id === page.id
+          ? { ...current, layers: [...current.layers.filter(layer => !moved.has(layer.id)), ...moved.values()] } : current) } };
       }),
 
       combineSelectedShapes: (ids, operation) => {
@@ -1061,7 +1163,9 @@ export const useEditorStore = create<Store>()(
       releaseMask: id => set(state => {
         const slide = activeSlide(state);
         const mask = slide?.layers.find(layer => layer.id === id);
-        if (!slide || !mask || mask.type !== "shape" || !mask.isMask || mask.locked) return state;
+        if (!slide || !mask || mask.type !== "shape" || !mask.isMask) return state;
+        const byId = new Map(slide.layers.map(layer => [layer.id, layer]));
+        if (layerIsLocked(mask, byId) || slide.layers.some(layer => layer.parentId === id && layer.locked)) return state;
         const layers = orderedLayers(slide.layers).map(layer => layer.id === id
           ? { ...mask, isFrame: undefined, isMask: undefined, clipContent: undefined }
           : layer.parentId === id ? { ...layer, parentId: mask.parentId } : layer);
@@ -1099,8 +1203,12 @@ export const useEditorStore = create<Store>()(
         const selected = new Set(ids);
         const slide = activeSlide(state);
         if (!slide) return state;
-        const containers = new Map(slide.layers.filter(isGroup).filter(layer => selected.has(layer.id) && !layer.locked).map(layer => [layer.id, layer]));
-        const groups = new Set(slide.layers.filter(layer => selected.has(layer.id) && !layer.locked).flatMap(layer => layer.groupId ? [layer.groupId] : []));
+        const byId = new Map(slide.layers.map(layer => [layer.id, layer]));
+        const lockedParents = new Set(slide.layers.flatMap(layer => layer.locked && layer.parentId ? [layer.parentId] : []));
+        const lockedGroups = new Set(slide.layers.flatMap(layer => layer.groupId && layerIsLocked(layer, byId) ? [layer.groupId] : []));
+        const editable = slide.layers.filter(layer => selected.has(layer.id) && !layerIsLocked(layer, byId));
+        const containers = new Set(editable.filter(layer => isGroup(layer) && !lockedParents.has(layer.id)).map(layer => layer.id));
+        const groups = new Set(editable.flatMap(layer => layer.groupId && !lockedGroups.has(layer.groupId) ? [layer.groupId] : []));
         if (!groups.size && !containers.size) return state;
         let layers = slide.layers;
         const nextSelection = new Set(ids);

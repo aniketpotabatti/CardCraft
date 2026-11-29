@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { Check, Clock3, Heart, ImagePlus, Plus, Search, Sparkles, Star, Trash2, UploadCloud } from "lucide-react";
 import { ingestImage } from "../../lib/image-ingest";
-import { captureAssets, deleteReusableComponent, loadAsset, loadReusableComponents, saveAsset, saveReusableComponent, type ReusableComponent } from "../../lib/idb";
+import { captureAssets, deleteReusableComponent, loadAsset, loadReusableComponents, projectAssetIds, saveAsset, saveReusableComponent, type ReusableComponent } from "../../lib/idb";
 import { downloadBlob, slugify } from "../../lib/download";
 import { relativeLuminance } from "../../lib/luminance";
 import { assetSource } from "../../lib/asset-source";
@@ -128,14 +128,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   }, []);
 
   const assetCount = Object.values(assets).filter(asset => !asset.isFont).length;
-  const referencedAssets = useMemo(() => {
-    const ids = new Set<string>();
-    for (const item of project.slides) {
-      if (item.background.kind === "image") ids.add(item.background.assetId);
-      for (const layer of item.layers) if (layer.type === "image") { ids.add(layer.assetId); if (layer.videoAssetId) ids.add(layer.videoAssetId); }
-    }
-    return ids;
-  }, [project]);
+  const referencedAssets = useMemo(() => new Set(projectAssetIds(project)), [project]);
 
   const onFiles = async (files: FileList | File[]) => {
     const queue = Array.from(files);
@@ -802,7 +795,9 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                       disabled={referencedAssets.has(id)}
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteAsset(id);
+                        void deleteAsset(id).then(removed => {
+                          setUploadError(removed ? "" : "This media is still used by a project, template, component, or version.");
+                        }).catch(() => setUploadError("Could not safely remove this media."));
                       }}
                       className="absolute right-1 top-1 rounded bg-black/75 p-1 text-white shadow-sm opacity-100 transition hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100"
                     >

@@ -4,6 +4,14 @@ import { isOutline, vectorPath } from "./drawing";
 export const isFrame = (layer: Layer): layer is ShapeLayer => layer.type === "shape" && layer.isFrame === true;
 export const isGroup = (layer: Layer): layer is ShapeLayer => isFrame(layer) && layer.isGroup === true;
 
+export function layerIsLocked(layer: Layer, byId: Map<string, Layer>) {
+  return Boolean(layer.locked || frameAncestors(layer, byId).some(parent => parent.locked));
+}
+
+export function selectableLayerRoots(layers: Layer[]) {
+  return layers.filter(layer => !layer.parentId && layer.visible !== false && !layer.locked).map(layer => layer.id);
+}
+
 export function maskCandidate(layers: Layer[], ids: string[]) {
   const candidate = groupableLayers(layers, ids)[0];
   return candidate?.type === "shape" && !candidate.isFrame && !isOutline(candidate.shape) ? candidate : undefined;
@@ -25,11 +33,14 @@ export function frameAncestors(layer: Layer, byId: Map<string, Layer>) {
 export function addToFrameTree(layers: Layer[], layer: Layer) {
   const contains = (outer: Layer, inner: Layer) => inner.x >= outer.x && inner.y >= outer.y &&
     inner.x + inner.width <= outer.x + outer.width && inner.y + height(inner) <= outer.y + height(outer);
-  const parent = [...layers].reverse().filter(isFrame).filter(frame => !frame.isGroup && frame.visible !== false && contains(frame, layer))
+  const byId = new Map(layers.map(item => [item.id, item]));
+  const parent = [...layers].reverse().filter(isFrame).filter(frame => !frame.isGroup && frame.visible !== false &&
+    !layerIsLocked(frame, byId) && contains(frame, layer))
     .sort((a, b) => a.width * a.height - b.width * b.height)[0];
   const added = { ...layer, parentId: parent?.id };
   if (!isFrame(layer)) return [...layers, added];
-  const enclosed = layers.filter(item => item.id !== parent?.id && item.parentId === parent?.id && contains(layer, item));
+  const enclosed = layers.filter(item => item.id !== parent?.id && item.parentId === parent?.id &&
+    !layerIsLocked(item, byId) && contains(layer, item));
   const ids = new Set(enclosed.map(item => item.id));
   const index = enclosed.length ? layers.indexOf(enclosed[0]) : layers.length;
   return [...layers.slice(0, index), added, ...layers.slice(index)].map(item => ids.has(item.id) ? { ...item, parentId: layer.id } : item);
@@ -47,8 +58,7 @@ export function groupableLayers(layers: Layer[], ids: string[]) {
   const byId = new Map(layers.map(item => [item.id, item]));
   const roots = layers.filter(layer => selected.has(layer.id) &&
     !frameAncestors(layer, byId).some(parent => selected.has(parent.id)));
-  return roots.length >= 2 && roots.every(layer => !layer.locked && layer.parentId === roots[0].parentId &&
-    !frameAncestors(layer, byId).some(parent => parent.locked)) ? roots : [];
+  return roots.length >= 2 && roots.every(layer => layer.parentId === roots[0].parentId && !layerIsLocked(layer, byId)) ? roots : [];
 }
 
 export function groupTransform(before: ShapeLayer, after: ShapeLayer) {

@@ -1,6 +1,6 @@
 import { isInk, type Ink } from "../model/drawing";
 import type { StrokeStyle } from "../editor/canvas/DrawingSurface";
-import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Trash2, Undo2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Minus, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Trash2, Undo2, X } from "lucide-react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
@@ -152,6 +152,21 @@ export function AppShell() {
   const addShape = useEditorStore((s) => s.addShape);
   const [preview, setPreview] = useState(false);
   const [mockupKind, setMockupKind] = useState<MockupKind | "canvas">("canvas");
+  const [previewZoom, setPreviewZoom] = useState(1);
+  const [previewGuides, setPreviewGuides] = useState(false);
+  const [previewCrop, setPreviewCrop] = useState("original");
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [previewCaptureBusy, setPreviewCaptureBusy] = useState(false);
+  const [previewMessage, setPreviewMessage] = useState("");
+  const previewTouch = useRef<{ x: number; y: number } | undefined>(undefined);
+  const cropRatio = ({ square: 1, feed: 4 / 5, story: 9 / 16, landscape: 16 / 9 } as Record<string, number>)[previewCrop];
+  const changePreviewZoom = (direction: -1 | 1) => setPreviewZoom(value => Math.min(3, Math.max(0.5, value + direction * 0.25)));
+  const closePreview = () => {
+    setPreview(false);
+    setPreviewPlaying(false);
+    setTransitionRequest(undefined);
+    useEditorStore.getState().setCleanView(false);
+  };
   const [historyOpen, setHistoryOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [savedProjects, setSavedProjects] = useState<Project[]>([]);
@@ -217,6 +232,12 @@ export function AppShell() {
 
   const startPresentation = (kind: MockupKind | "canvas" = "canvas") => {
     setMockupKind(kind);
+    setPreviewZoom(1);
+    setPreviewCrop("original");
+    setPreviewGuides(false);
+    setPreviewPlaying(false);
+    setPreviewMessage("");
+    setTransitionRequest(undefined);
     setBoardMode(false);
     setPreview(true);
     useEditorStore.getState().setCleanView(true);
@@ -299,7 +320,7 @@ export function AppShell() {
     { id: "toggle-right", label: rightPanelOpen ? "Collapse Inspector panel" : "Expand Inspector panel", group: "View", run: () => setRightPanelOpen(!rightPanelOpen) },
     { id: "history", label: "Open version history", group: "Project", run: () => setHistoryOpen(true) },
     { id: "save", label: "Save project now", group: "Project", run: persist },
-    { id: "preview", label: "Preview design", group: "Project", run: () => { setBoardMode(false); setPreview(true); useEditorStore.getState().setCleanView(true); } },
+    { id: "preview", label: "Preview design", group: "Project", run: () => startPresentation() },
     { id: "shortcuts", label: "Keyboard shortcuts", group: "Help", run: toggleShortcuts },
   ];
 
@@ -318,6 +339,48 @@ export function AppShell() {
     const currentIndex = state.project.slides.findIndex((item) => item.id === state.selectedSlideId);
     const next = state.project.slides[currentIndex + direction];
     if (next) state.selectSlide(next.id);
+  };
+  useEffect(() => {
+    if (!preview || !previewPlaying || project.slides.length < 2) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      const state = useEditorStore.getState();
+      const pages = state.project.slides;
+      const index = pages.findIndex(page => page.id === state.selectedSlideId);
+      const next = pages[(index + 1) % pages.length];
+      if (next) state.selectSlide(next.id);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [preview, previewPlaying, project.slides.length]);
+
+  const exportPreviewImage = async () => {
+    if (previewCaptureBusy) return;
+    const stage = getStudioStage();
+    if (!stage) return;
+    setPreviewPlaying(false);
+    setPreviewCaptureBusy(true);
+    setPreviewMessage("");
+    try {
+      let blob: Blob | null;
+      if (mockupKind === "canvas") blob = await stage.toBlob({ pixelRatio: Math.min(2, 4096 / Math.max(1, stage.width(), stage.height())) });
+      else {
+        const root = transitionSurface.current?.closest<HTMLElement>("[data-preview-capture]");
+        if (!root) throw new Error("The mockup is still loading.");
+        const { toBlob } = await import("html-to-image");
+        blob = await toBlob(root, {
+          width: root.offsetWidth, height: root.offsetHeight,
+          pixelRatio: 2, skipFonts: true, style: { zoom: "1" },
+          filter: node => !(node instanceof Element && node.hasAttribute("data-preview-guide")),
+        });
+      }
+      if (!blob || !blob.size) throw new Error("The preview could not be captured.");
+      downloadBlob(blob, `${slugify(project.name)}-${mockupKind}-preview.png`);
+      setPreviewMessage("Preview image downloaded.");
+    } catch (error) {
+      setPreviewMessage(error instanceof Error ? error.message : "The preview could not be captured.");
+    } finally {
+      setPreviewCaptureBusy(false);
+    }
   };
   useEffect(() => {
     if (!preview || !transitionRequest || transitionRequest.id !== slide?.id || !transitionSurface.current ||
@@ -406,11 +469,19 @@ export function AppShell() {
   useEffect(() => {
     if (!preview) return;
     const onPreviewKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       const target = event.target as HTMLElement | null;
       if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "")) return;
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+          document.querySelector('[role="dialog"][data-state="open"]')) return;
+      if (event.key === "Escape") closePreview();
+      else if (event.key === "+" || event.key === "=") changePreviewZoom(1);
+      else if (event.key === "-") changePreviewZoom(-1);
+      else if (event.key === "0") setPreviewZoom(1);
+      else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+        (target?.getAttribute("tabindex") !== "0" || target.tagName !== "DIV")) {
+        navigatePreview(event.key === "ArrowLeft" ? -1 : 1);
+      } else return;
       event.preventDefault();
-      navigatePreview(event.key === "ArrowLeft" ? -1 : 1);
     };
     window.addEventListener("keydown", onPreviewKeyDown);
     return () => window.removeEventListener("keydown", onPreviewKeyDown);
@@ -524,6 +595,27 @@ export function AppShell() {
           ...layer, fills: remapPaintAssets(layer.fills), strokes: remapPaintAssets(layer.strokes),
           ...(layer.type === "image" ? { assetId: remapAsset(layer.assetId), videoAssetId: layer.videoAssetId ? remapAsset(layer.videoAssetId) : undefined } : {}),
         });
+        for (const slide of [...nextProject.slides, ...(nextProject.deletedPages ?? []).map(item => item.page)]) {
+          slideIds.set(slide.id, nanoid());
+          for (const layer of slide.layers) layerIds.set(layer.id, nanoid());
+        }
+        const remapPage = (slide: Project["slides"][number]) => ({
+          ...slide,
+          id: slideIds.get(slide.id)!,
+          fills: remapPaintAssets(slide.fills), strokes: remapPaintAssets(slide.strokes),
+          background: slide.background.kind === "image" ? { ...slide.background, assetId: remapAsset(slide.background.assetId) } : slide.background,
+          layers: slide.layers.map(layer => {
+            const groupId = layer.groupId;
+            if (groupId && !groupIds.has(groupId)) groupIds.set(groupId, nanoid());
+            return {
+              ...remapLayerAssets(layer),
+              id: layerIds.get(layer.id)!,
+              parentId: layer.parentId ? layerIds.get(layer.parentId) : undefined,
+              ...(layer.prototypeTargetSlideId ? { prototypeTargetSlideId: slideIds.get(layer.prototypeTargetSlideId) } : {}),
+              ...(groupId ? { groupId: groupIds.get(groupId) } : {}),
+            };
+          }),
+        });
         nextProject = {
           ...nextProject,
           id: nanoid(),
@@ -532,27 +624,8 @@ export function AppShell() {
           components: nextProject.components?.map(component => ({ ...component, variants: component.variants.map(variant =>
             ({ ...variant, layers: variant.layers.map(remapLayerAssets) })) })),
           updatedAt: Date.now(),
-          slides: nextProject.slides.map((slide) => {
-            slideIds.set(slide.id, nanoid());
-            for (const layer of slide.layers) layerIds.set(layer.id, nanoid());
-            return slide;
-          }).map((slide) => ({
-            ...slide,
-            id: slideIds.get(slide.id)!,
-            fills: remapPaintAssets(slide.fills), strokes: remapPaintAssets(slide.strokes),
-            background: slide.background.kind === "image" ? { ...slide.background, assetId: remapAsset(slide.background.assetId) } : slide.background,
-            layers: slide.layers.map((layer) => {
-              const groupId = layer.groupId;
-              if (groupId && !groupIds.has(groupId)) groupIds.set(groupId, nanoid());
-              return {
-                ...remapLayerAssets(layer),
-                id: layerIds.get(layer.id)!,
-                parentId: layer.parentId ? layerIds.get(layer.parentId) : undefined,
-                ...(layer.prototypeTargetSlideId ? { prototypeTargetSlideId: slideIds.get(layer.prototypeTargetSlideId) } : {}),
-                ...(layer.groupId ? { groupId: groupIds.get(layer.groupId) } : {}),
-              };
-            }),
-          })),
+          slides: nextProject.slides.map(remapPage),
+          deletedPages: nextProject.deletedPages?.map(entry => ({ ...entry, page: remapPage(entry.page) })),
         };
         nextProject.comments = nextProject.comments?.flatMap(comment => {
           const slideId = slideIds.get(comment.slideId);
@@ -693,6 +766,16 @@ export function AppShell() {
     };
   }, [placeImage, registerAsset]);
 
+  const artwork = <div ref={transitionSurface} className="h-full w-full">
+    <StageCanvas stroke={inkStyles[ink]} presentationZoom={preview ? mockupKind === "canvas" ? previewZoom : 1 : undefined}
+      presentationCrop={preview ? cropRatio : undefined}
+      presentationGuides={preview && previewGuides ? previewCrop === "story" || mockupKind === "story" ? "story" : mockupKind === "feed" ? "feed" : "standard" : undefined}
+      onFollowPrototype={(id, transition) => {
+        setTransitionRequest(transition && transition.type !== "instant" ? { id, transition } : undefined);
+        useEditorStore.getState().selectSlide(id);
+      }} />
+  </div>;
+  const previewPage = project.slides.findIndex(item => item.id === slide?.id);
   return (
     <div className="relative flex h-svh flex-col bg-[var(--bg-app)] text-[var(--text-main)] transition-colors">
       <Keyboard beforeExport={prepareCanvasForExport} />
@@ -790,6 +873,7 @@ export function AppShell() {
             onBeforeExport={prepareCanvasForExport}
             onSaveFile={exportProjectJson}
             onImportFile={importProjectJson}
+            onPublishReview={() => setPublishReviewOpen(true)}
             onOpenCollaboration={() => {
               setCollaborationMounted(true);
               setCollaborationOpen(true);
@@ -904,6 +988,7 @@ export function AppShell() {
           className="relative flex min-w-0 flex-1 flex-col rounded-2xl overflow-hidden border border-[var(--border-base)] bg-[image:var(--desk-pattern)] bg-size-[20px_20px] bg-[var(--bg-app)] shadow-inner"
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
+            if (preview) return;
             const assetId = event.dataTransfer.getData("text/asset-id");
             if (assetId) {
               event.preventDefault();
@@ -911,11 +996,56 @@ export function AppShell() {
             }
           }}
         >
-          <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-20 pt-2 sm:p-5 sm:pb-20">
+          {preview && <div className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-base)] bg-[var(--bg-surface)] px-2.5 py-2 sm:px-4">
+            <div role="group" aria-label="Preview mode" className="flex items-center gap-1 rounded-lg bg-[var(--bg-input)] p-1">
+              {(["canvas", "feed", "story", "device"] as const).map(mode => <button key={mode} type="button"
+                onClick={() => { setTransitionRequest(undefined); setMockupKind(mode); }} aria-pressed={mockupKind === mode}
+                className="rounded-md px-2 py-1.5 text-xs capitalize text-[var(--text-secondary)] hover:text-[var(--text-main)] aria-pressed:bg-[var(--bg-surface-elevated)] aria-pressed:font-semibold aria-pressed:text-[var(--text-main)] focus-visible:outline-2 focus-visible:outline-sky-500">{mode}</button>)}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select aria-label="Platform crop" title="Simulate a centered platform crop" value={previewCrop}
+                onChange={event => setPreviewCrop(event.target.value)}
+                className="h-8 rounded-md border border-[var(--border-base)] bg-[var(--bg-input)] px-2 text-xs">
+                <option value="original">Original crop</option>
+                <option value="square">Profile grid · 1:1</option>
+                <option value="feed">Portrait feed · 4:5</option>
+                <option value="story">Story or Reel · 9:16</option>
+                <option value="landscape">Landscape · 16:9</option>
+              </select>
+              <Button variant={previewGuides ? "accent" : "ghost"} aria-pressed={previewGuides} onClick={() => setPreviewGuides(value => !value)}>Safe area</Button>
+              <Button variant="ghost" disabled={previewCaptureBusy} onClick={() => void exportPreviewImage()}>
+                {previewCaptureBusy ? "Capturing…" : "Download PNG"}
+              </Button>
+            </div>
+            <div className="flex items-center gap-1">
+              <div role="group" aria-label="Preview zoom" className="flex items-center">
+                <Button variant="ghost" className="w-8 px-0" aria-label="Zoom out" title="Zoom out (−)" disabled={previewZoom <= 0.5} onClick={() => changePreviewZoom(-1)}><Minus size={15} /></Button>
+                <output aria-label="Preview zoom level" className="w-11 text-center text-xs tabular-nums">{Math.round(previewZoom * 100)}%</output>
+                <Button variant="ghost" className="w-8 px-0" aria-label="Zoom in" title="Zoom in (+)" disabled={previewZoom >= 3} onClick={() => changePreviewZoom(1)}><Plus size={15} /></Button>
+                <Button variant="ghost" className="px-2" aria-label="Fit preview" title="Fit preview (0)" onClick={() => setPreviewZoom(1)}>Fit</Button>
+              </div>
+              <Button variant="ghost" className="w-8 px-0" aria-label="Exit preview" title="Exit preview (Esc)" onClick={closePreview}><X size={16} /></Button>
+            </div>
+          </div>}
+          <div className={`relative flex min-h-0 flex-1 items-center justify-center ${preview ? "p-2 sm:p-3" : "px-2 pb-20 pt-2 sm:p-5 sm:pb-20"}`}
+            onTouchStart={event => {
+              const point = event.touches.length === 1 ? event.touches[0] : undefined;
+              previewTouch.current = preview && previewZoom <= 1 && point ? { x: point.clientX, y: point.clientY } : undefined;
+            }}
+            onTouchCancel={() => { previewTouch.current = undefined; }}
+            onTouchEnd={event => {
+              const start = previewTouch.current;
+              previewTouch.current = undefined;
+              if (!start || !event.changedTouches.length) return;
+              const end = event.changedTouches[0];
+              const dx = end.clientX - start.x, dy = end.clientY - start.y;
+              if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                setPreviewPlaying(false);
+                navigatePreview(dx < 0 ? 1 : -1);
+              }
+            }}>
             <div className="h-full w-full overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)]/35 shadow-2xl backdrop-blur-xs">
-              {preview && mockupKind !== "canvas" ? (
-                <MockupPreview kind={mockupKind} />
-              ) : boardMode && !preview ? (
+              {boardMode && !preview ? (
                 <BoardView zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
               ) : (
                 <Suspense
@@ -925,16 +1055,11 @@ export function AppShell() {
                     </div>
                   }
                 >
-                  <div ref={transitionSurface} className="h-full w-full">
-                    <StageCanvas stroke={inkStyles[ink]} onFollowPrototype={(id, transition) => {
-                      setTransitionRequest(transition && transition.type !== "instant" ? { id, transition } : undefined);
-                      useEditorStore.getState().selectSlide(id);
-                    }} />
-                  </div>
+                  {preview && mockupKind !== "canvas" ? <MockupPreview kind={mockupKind} zoom={previewZoom} crop={cropRatio}>{artwork}</MockupPreview> : artwork}
                 </Suspense>
               )}
             </div>
-            {slide && !boardMode && (
+            {slide && !boardMode && !preview && (
               <div className="pointer-events-none absolute left-7 top-7 rounded-lg border border-[var(--border-base)] bg-[var(--bg-surface)]/90 px-2.5 py-1.5 text-[10px] font-mono text-[var(--text-secondary)] shadow-sm backdrop-blur-sm">
                 {slide.width} × {slide.height}
                 {cleanView ? " · preview" : ""}
@@ -1060,6 +1185,21 @@ export function AppShell() {
               </>
             )}
           </div>
+          {preview && <div className="flex h-11 shrink-0 items-center justify-center gap-2 border-t border-[var(--border-base)] bg-[var(--bg-surface)] px-2">
+            {previewMessage && <span role="status" className="absolute bottom-12 right-2 z-20 max-w-[80%] rounded-md bg-[var(--bg-surface)] p-2 text-xs shadow-lg">{previewMessage}</span>}
+            <Button variant="ghost" className="w-8 px-0" onClick={() => navigatePreview(-1)} disabled={previewPage <= 0} aria-label="Previous page"><ChevronLeft size={16} /></Button>
+            <select aria-label="Jump to preview page" className="max-w-[50vw] truncate rounded-md border border-[var(--border-base)] bg-[var(--bg-input)] px-2 py-1 text-xs"
+              value={slide?.id ?? ""} onChange={event => {
+                setTransitionRequest(undefined);
+                useEditorStore.getState().selectSlide(event.target.value);
+              }}>
+              {project.slides.map((page, index) => <option key={page.id} value={page.id}>{index + 1}. {pageName(page, index)}</option>)}
+            </select>
+            <span className="text-xs tabular-nums text-[var(--text-muted)]">{previewPage + 1} / {project.slides.length}</span>
+            <Button variant="ghost" className="w-8 px-0" onClick={() => navigatePreview(1)} disabled={previewPage >= project.slides.length - 1} aria-label="Next page"><ChevronRight size={16} /></Button>
+            <Button variant="ghost" className="px-2" disabled={project.slides.length < 2} aria-pressed={previewPlaying}
+              onClick={() => setPreviewPlaying(value => !value)}>{previewPlaying ? "Pause" : "Autoplay"}</Button>
+          </div>}
           {!preview && (
             <div className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-base)] bg-[var(--bg-surface)]/90 px-4 text-[10px] text-[var(--text-muted)]">
               <span>
@@ -1311,17 +1451,6 @@ export function AppShell() {
         )}
       </div>
       {focusMode && !preview && <button type="button" onClick={() => setFocusMode(false)} title="Restore surrounding panels (Ctrl/⌘+Shift+\\)" className="absolute right-4 top-[4.5rem] z-30 flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-[10px] text-[var(--text-secondary)] shadow-lg backdrop-blur hover:text-[var(--text-main)]"><Minimize2 className="size-3.5" /> Exit focus · Ctrl/⌘ Shift + \</button>}
-      {preview && (
-        <>
-          <div className="absolute left-6 top-16 z-30 flex items-center gap-1 rounded-md bg-black/65 p-1 text-white" aria-label="Mockup preview type">{([{ id: "canvas", label: "Canvas" }, { id: "feed", label: "Feed" }, { id: "story", label: "Story" }, { id: "device", label: "Device" }] as const).map((item) => <button key={item.id} type="button" onClick={() => setMockupKind(item.id)} aria-pressed={mockupKind === item.id} className={`rounded px-2 py-1 text-[10px] ${mockupKind === item.id ? "bg-white/20 text-white" : "text-white/70 hover:bg-white/10"}`}>{item.label}</button>)}</div>
-          <button type="button" className="absolute right-6 top-16 z-30 rounded-md bg-black/65 px-3 py-1.5 text-xs text-white" onClick={() => { setPreview(false); useEditorStore.getState().setCleanView(false); }}>Exit preview</button>
-          <div className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-black/70 p-1.5 text-white shadow-xl">
-            <button type="button" onClick={() => navigatePreview(-1)} disabled={project.slides.findIndex((item) => item.id === slide?.id) <= 0} aria-label="Previous page" className="grid size-8 place-items-center rounded hover:bg-white/15 disabled:opacity-35"><ChevronLeft className="size-4" /></button>
-            <span className="min-w-16 text-center text-[10px]">{project.slides.findIndex((item) => item.id === slide?.id) + 1} / {project.slides.length}</span>
-            <button type="button" onClick={() => navigatePreview(1)} disabled={project.slides.findIndex((item) => item.id === slide?.id) >= project.slides.length - 1} aria-label="Next page" className="grid size-8 place-items-center rounded hover:bg-white/15 disabled:opacity-35"><ChevronRight className="size-4" /></button>
-          </div>
-        </>
-      )}
     </div>
   );
 }
