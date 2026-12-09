@@ -150,6 +150,7 @@ export interface LayerAutoSizing {
 }
 
 export interface TextLayer extends LayerShadow {
+  contentLink?: string;
   additionalFills?: AdditionalFill[];
   autoSizing?: LayerAutoSizing;
   constraints?: LayerConstraints;
@@ -186,6 +187,7 @@ export interface TextLayer extends LayerShadow {
 }
 
 export interface ImageLayer extends LayerShadow {
+  contentLink?: string;
   autoSizing?: LayerAutoSizing;
   constraints?: LayerConstraints;
   type: "image";
@@ -324,6 +326,9 @@ export interface BrandKit {
 }
 
 export interface Slide extends LayerShadow {
+  publishingCaption?: string;
+  altText?: string;
+  reviewDecision?: { status: "approved" | "changes"; revision: string; snapshotId?: string };
   gapVariableId?: string;
   section?: string;
   backgroundVisible?: boolean;

@@ -1,15 +1,17 @@
 import { defineConfig } from "@playwright/test";
+const port = Number(process.env.CARDCRAFT_TEST_PORT || 5173);
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./browser-tests",
   testMatch: "**/*.e2e.mjs",
   use: {
-    baseURL: "http://127.0.0.1:5173",
+    baseURL,
     channel: process.env.CARDCRAFT_BROWSER_CHANNEL || undefined,
   },
   webServer: {
-    command: "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort",
-    url: "http://127.0.0.1:5173",
+    command: `npm run dev -- --host 127.0.0.1 --port ${port} --strictPort`,
+    url: baseURL,
     reuseExistingServer: true,
   },
 });

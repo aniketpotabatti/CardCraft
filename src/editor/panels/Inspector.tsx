@@ -1,3 +1,4 @@
+import { replaceLayerImage } from "../../lib/replace-layer-image";
 import { VectorStrokeControls } from "./VectorStrokeControls";
 import { paintsFor, type PaintSlot } from "../../model/paints";
 import { PaintOptions } from "./PaintOptions";
@@ -155,6 +156,7 @@ const LayerOrderButtons = ({
 export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?: () => Promise<(() => void) | undefined>; onOpenAssistant?: () => void }) {
   const slide = useEditorStore((s) => activeSlide(s));
   const project = useEditorStore((s) => s.project);
+  const [replacementError, setReplacementError] = useState("");
   const assets = useEditorStore((s) => s.assets);
   const layers = useEditorStore(useShallow(activeLayers));
 
@@ -250,7 +252,7 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
 
   const section = (title: string, children: ReactNode, trailing?: ReactNode) => (
     <section className="border-b border-[var(--border-base)] px-3 py-3">
-      <div className="mb-2.5 flex items-center justify-between">
+      <div className="inspector-section-heading mb-2.5 flex items-center justify-between">
         <h2 className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">{title}</h2>
         {trailing}
       </div>
@@ -659,9 +661,18 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
   return (
     <div className="relative flex h-full flex-col gap-6 overflow-y-auto text-[var(--text-secondary)]">
       {/* Inspector Top Selection Header */}
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-base)] px-3">
+      <div className="sticky top-0 z-20 flex min-h-10 shrink-0 items-center gap-1 bg-[var(--bg-surface)] border-b border-[var(--border-base)] px-3">
         <div className="min-w-0 flex-1 truncate text-xs font-semibold" aria-label="Current selection">
           {isMultiSelect ? `${layers.length} layers selected` : layer ? layerName(layer) : pageName(slide, project.slides.indexOf(slide))}
+          <div className="truncate text-[10px] font-normal text-[var(--text-muted)]">
+            {layer ? [layer.type === "shape" && layer.isGroup ? "Group" : layer.type === "shape" && layer.isFrame ? "Frame" : layer.type,
+              ...[layer, ...frameAncestors(layer, new Map(slide.layers.map(item => [item.id, item])))].filter(item => item.locked).slice(0, 1).map(item => `Locked by ${layerName(item)}`)].join(" · ")
+              : isMultiSelect ? (() => {
+                const fields = ["x", "y", "opacity", "rotation", "width", "height", "fill", "stroke", "strokeWidth", "cornerRadius", "fontFamily", "fontSize"] as const;
+                const mixed = fields.filter(key => new Set(layers.map(item => Reflect.get(item, key) ?? (key === "opacity" ? 1 : undefined))).size > 1);
+                return mixed.length ? <span title={mixed.join(", ")}>Mixed · {mixed.map(key => key.replace(/[A-Z]/g, letter => " " + letter.toLowerCase())).join(", ")}</span> : "Multiple selection";
+              })() : "Page"}
+          </div>
         </div>
         {layer && (
           <div className="flex items-center gap-1">
@@ -708,6 +719,21 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
           <Trash2 className="size-3.5" />
         </button>
       </div>
+      {layer && layer.type !== "shape" && !layer.locked && <Field label="Linked content">
+        <select className={control} value={layer.contentLink ?? ""} onChange={event => {
+          const choice = event.target.value;
+          const key = choice === "+new" ? window.prompt("Name this shared content")?.trim().slice(0, 80) : choice;
+          if (key === undefined || choice === "+new" && !key) return;
+          const match = project.slides.flatMap(page => page.layers).find(item => item.type === layer.type && item.contentLink === key);
+          useEditorStore.getState().updateLayer(layer.id, { contentLink: key || undefined,
+            ...(key && match?.type === "text" ? { text: match.text } : {}),
+            ...(key && match?.type === "image" ? { assetId: match.assetId, videoAssetId: match.videoAssetId } : {}) });
+        }}>
+          <option value="">Independent content</option>
+          {[...new Set(project.slides.flatMap(page => page.layers.flatMap(item => item.type !== "shape" && item.type === layer.type && item.contentLink ? [item.contentLink] : [])))].map(key => <option key={key}>{key}</option>)}
+          <option value="+new">Create content link…</option>
+        </select>
+      </Field>}
       {layer && isGroup(layer) && !layer.locked && <div className="grid gap-1.5 px-3">
         {linkedComponent && layer.componentLink ? <>
           <Field label="Component variant">
@@ -1495,6 +1521,22 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
               {section(
                 "Image Crop & Focus",
                 <div className="grid gap-2.5">
+                  {!layer.videoAssetId && <label className="flex items-center gap-2 text-xs">
+                    <img src={assets[layer.assetId]?.url} alt="" className="size-9 rounded object-cover" />
+                    <span className="relative rounded border border-[var(--border-base)] px-2 py-1 focus-within:ring-2">
+                      Replace image<input type="file" aria-label="Replace selected image" accept="image/*"
+                        disabled={[layer, ...frameAncestors(layer, new Map(slide.layers.map(item => [item.id, item])))].some(item => item.locked)}
+                        className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={async event => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = "";
+                          if (!file) return;
+                          setReplacementError("");
+                          try { await replaceLayerImage(file, slide.id, layer.id); }
+                          catch { setReplacementError("Choose a supported image file."); }
+                        }} />
+                    </span>
+                  </label>}
+                  {replacementError && <span role="alert">{replacementError}</span>}
                   <Field label={`Crop zoom ${(layer.crop.zoom ?? 1).toFixed(2)}×`}>
                     <Range
                       value={layer.crop.zoom}

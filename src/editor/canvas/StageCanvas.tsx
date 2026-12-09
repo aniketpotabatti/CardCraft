@@ -1,3 +1,4 @@
+import { replaceLayerImage } from "../../lib/replace-layer-image";
 import { bindEffectGroup } from "./effect-rendering";
 import type { Paint, ShapeLayer } from "../../model/types";
 import type { PrototypeTransition } from "../../model/types";
@@ -48,7 +49,8 @@ function getTextHintColor(slide: Slide) {
   return (r * 0.299 + g * 0.587 + b * 0.114) > 0.62 ? "#334155" : "#F8FAFC";
 }
 
-export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, presentationCrop, presentationGuides }: {
+export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presentationZoom, presentationCrop, presentationGuides }: {
+  pagePositions?: Map<string, { x: number; y: number }>;
   stroke: StrokeStyle;
   onFollowPrototype?: (id: string, transition?: PrototypeTransition) => void;
   presentationZoom?: number;
@@ -67,6 +69,7 @@ export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, prese
   const boundNodes = useRef<Record<string, Konva.Node | null>>({});
   const dragStart = useRef<Record<string, { x: number; y: number }>>({});
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; ids: string[]; overlapping?: CanvasLayer[]; target: "layer" | "background" } | null>(null);
+  const [hoverLayer, setHoverLayer] = useState<string>();
   const replaceImageInput = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<{ pageId: string; id: string } | undefined>(undefined);
   const [replaceError, setReplaceError] = useState("");
@@ -175,7 +178,7 @@ export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, prese
   // Reset pan when slide changes. Derived during render instead of resetting
   // state synchronously inside an effect.
   if (prevSlideId.current !== slide?.id) {
-    setPan({ x: 0, y: 0 });
+    setPan(pagePositions?.get(slide?.id ?? "") ?? { x: 0, y: 0 });
     prevSlideId.current = slide?.id;
   }
 
@@ -196,6 +199,10 @@ export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, prese
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (slide && presentationZoom === undefined) pagePositions?.set(slide.id, pan);
+  }, [slide?.id, pan, presentationZoom, pagePositions]);
 
   const presenting = presentationZoom !== undefined;
   const cropWidth = slide && presentationCrop ? Math.min(slide.width, slide.height * presentationCrop) : slide?.width;
@@ -534,7 +541,8 @@ export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, prese
     { label: "Remove background image", icon: "remove-background", danger: true, onSelect: () => updateSlide({ background: { kind: "solid", color: "#1C1917" } }) },
   ] : [
     { label: "Zoom to selection", icon: "zoom", onSelect: () => zoomToSelection(contextMenu.ids) },
-    ...(contextMenu.overlapping && contextMenu.overlapping.length > 1 ? contextMenu.overlapping.map(layer => ({
+    ...(contextMenu.overlapping && contextMenu.overlapping.length > 1 ? contextMenu.overlapping.map((layer, index) => ({
+      previewId: layer.id, detail: [...frameAncestors(layer, layersById)].reverse().map(parent => parent.name || "Frame").concat(layer.parentId ? [] : ["Page"]).join(" › ") + " · " + (index + 1) + " of " + contextMenu.overlapping!.length,
       label: `Select ${layer.name || layer.type}`, icon: "select" as const, onSelect: () => selectLayer(layer.id),
     })) : []),
     ...(groupableLayers(slide?.layers ?? [], contextMenu.ids).length ? [{
@@ -559,6 +567,9 @@ export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, prese
     }] : []),
     { label: "Delete", icon: "delete", danger: true, onSelect: () => deleteLayer(contextMenu.ids) },
   ];
+
+  const hoverBounds = contextMenu && hoverLayer && stageRef.current
+    ? boundNodes.current[hoverLayer]?.getClientRect({ relativeTo: stageRef.current, skipShadow: true }) : undefined;
 
   const setCanvasCursor = (cursor: string) => {
     if (canPan) return;
@@ -1235,17 +1246,14 @@ export function StageCanvas({ stroke, onFollowPrototype, presentationZoom, prese
         <button disabled={!body.trim()}>Post</button>
         <button type="button" onClick={() => setCommentPoint(null)}>Cancel</button>
       </form>}
-      {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} actions={menuActions} onClose={() => setContextMenu(null)} />}
+      {hoverBounds && <div aria-hidden="true" className="pointer-events-none absolute z-20 border-2 border-sky-400" style={{ left: offset.x + hoverBounds.x * scale, top: offset.y + hoverBounds.y * scale, width: hoverBounds.width * scale, height: hoverBounds.height * scale }} />}
+      {contextMenu && <ContextMenu onPreview={setHoverLayer} x={contextMenu.x} y={contextMenu.y} actions={menuActions} onClose={() => { setContextMenu(null); setHoverLayer(undefined); }} />}
       <input ref={replaceImageInput} type="file" accept="image/*" hidden onChange={async event => {
         const file = event.currentTarget.files?.[0], target = replaceTarget.current;
         event.currentTarget.value = "";
         if (!file || !target) return;
         try {
-          const image = await ingestImage(file);
-          const state = useEditorStore.getState();
-          if (state.selectedSlideId !== target.pageId) return;
-          state.registerAsset(image.id, { url: image.previewUrl, width: image.width, height: image.height, name: file.name });
-          state.updateLayer(target.id, { assetId: image.id });
+          await replaceLayerImage(file, target.pageId, target.id);
         } catch {
           setReplaceError("Could not replace the image. Choose a supported image file.");
         }

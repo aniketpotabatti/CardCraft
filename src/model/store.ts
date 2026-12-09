@@ -127,7 +127,7 @@ interface EditorActions {
   publishComponent: (rootId: string, name?: string, variantName?: string) => void;
   insertLinkedComponent: (componentId: string, variantId: string) => void;
   switchComponentVariant: (rootId: string, variantId: string) => void;
-  relinkImageAsset: (previousId: string, replacementId: string) => void;
+  relinkImageAsset: (previousId: string, replacementId: string, scope?: { pageId: string; layerId?: string }) => void;
   replaceProjectText: (pageIds: ReadonlySet<string>, search: string, replacement: string, matchCase: boolean) => void;
   setAspect: (aspect: AspectId) => void;
   resizeSlide: (width: number, height: number) => void;
@@ -319,10 +319,35 @@ function reconcileFramePositions(previous: Slide, next: Slide): Slide {
 }
 
 function patchActiveSlide(project: Project, slideId: string, updater: (slide: Slide) => Slide): Project {
+  const source = project.slides.find(page => page.id === slideId);
+  if (!source) return project;
+  const updated = reconcileFramePositions(source, applySlideAutoLayout(updater(source)));
+  const prior = new Map(source.layers.map(layer => [layer.id, layer]));
+  const changes = new Map<string, Layer>();
+  for (const layer of updated.layers) {
+    if (layer.type === "shape" || !layer.contentLink) continue;
+    const old = prior.get(layer.id);
+    if (old?.type === "text" && layer.type === "text" && old.text !== layer.text ||
+        old?.type === "image" && layer.type === "image" && (old.assetId !== layer.assetId || old.videoAssetId !== layer.videoAssetId)) {
+      changes.set(layer.type + ":" + layer.contentLink, layer);
+    }
+  }
+  const synchronize = (page: Slide): Slide => {
+    if (!changes.size) return page;
+    const layers = page.layers.map(layer => {
+      if (layer.type === "shape" || !layer.contentLink) return layer;
+      const value = changes.get(layer.type + ":" + layer.contentLink);
+      if (value === layer) return layer;
+      if (value?.type === "text" && layer.type === "text") return { ...layer, text: value.text };
+      if (value?.type === "image" && layer.type === "image") return { ...layer, assetId: value.assetId, videoAssetId: value.videoAssetId };
+      return layer;
+    });
+    return layers.some((item, i) => item !== page.layers[i]) ? applySlideAutoLayout({ ...page, layers }) : page;
+  };
   return syncCounters({
     ...project,
     updatedAt: Date.now(),
-    slides: project.slides.map((slide) => (slide.id === slideId ? reconcileFramePositions(slide, applySlideAutoLayout(updater(slide))) : slide)),
+    slides: project.slides.map(slide => synchronize(slide.id === slideId ? updated : slide)),
   });
 }
 
@@ -594,19 +619,19 @@ export const useEditorStore = create<Store>()(
         return { project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(slide =>
           slide.id === page.id ? updateComponentInstance(page, root, prior, next) : slide) } };
       }),
-      relinkImageAsset: (previousId, replacementId) => set(state => {
+      relinkImageAsset: (previousId, replacementId, scope) => set(state => {
         if (previousId === replacementId || !state.assets[replacementId] || state.assets[replacementId].isFont) return state;
         const updatePaints = (paints: Slide["fills"]) => paints?.map(paint => ({
           ...paint,
           ...(paint.assetId === previousId && paint.kind !== "video" ? { assetId: replacementId } : {}),
           ...(paint.posterId === previousId ? { posterId: replacementId } : {}),
         }));
-        const slides = state.project.slides.map(page => ({
+        const slides = state.project.slides.map(page => scope && page.id !== scope.pageId ? page : ({
           ...page,
-          background: page.background.kind === "image" && page.background.assetId === previousId
+          background: !scope?.layerId && page.background.kind === "image" && page.background.assetId === previousId
             ? { ...page.background, assetId: replacementId } : page.background,
-          fills: updatePaints(page.fills), strokes: updatePaints(page.strokes),
-          layers: page.layers.map(layer => ({
+          fills: scope?.layerId ? page.fills : updatePaints(page.fills), strokes: scope?.layerId ? page.strokes : updatePaints(page.strokes),
+          layers: page.layers.map(layer => scope && layer.id !== scope.layerId ? layer : ({
             ...layer, fills: updatePaints(layer.fills), strokes: updatePaints(layer.strokes),
             ...(layer.type === "image" && layer.assetId === previousId ? { assetId: replacementId } : {}),
           })),
@@ -715,9 +740,14 @@ export const useEditorStore = create<Store>()(
 
       updateSlide: (patch) =>
         set((state) => ({
+          ...(Object.keys(patch).every(key => ["publishingCaption", "altText", "reviewDecision"].includes(key)) ? {
+            project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(slide =>
+              slide.id === state.selectedSlideId ? { ...slide, ...patch } : slide) },
+          } : {
           project: patchActiveSlide(state.project, state.selectedSlideId, (slide) =>
             reflowSlots({ ...slide, ...patch }),
           ),
+          }),
         })),
 
       setAspect: (aspect) =>

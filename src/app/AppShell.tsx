@@ -4,7 +4,8 @@ import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, Fol
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { BackupPreview } from "../editor/panels/BackupPreview";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { ShareMenu } from "../editor/panels/ShareMenu";
 import { Inspector, PrototypeInspector } from "../editor/panels/Inspector";
@@ -18,7 +19,7 @@ import type { ProductionTool } from "../editor/panels/ProductionTools";
 import { PublishReview } from "../editor/panels/ReviewSharing";
 import { ingestImage, ingestVideo } from "../lib/image-ingest";
 import { downloadBlob, slugify } from "../lib/download";
-import { captureProjectAssets, deleteStoredProject, loadAsset, loadProjects, projectAssetIds, saveProject, saveSnapshot } from "../lib/idb";
+import { captureProjectAssets, deleteStoredProject, readStoredProject, type SaveConflict, loadAsset, loadProjects, projectAssetIds, saveProject, saveSnapshot } from "../lib/idb";
 import { assetSource } from "../lib/asset-source";
 import { createProject } from "../model/document";
 import type { Project, PrototypeTransition } from "../model/types";
@@ -131,6 +132,17 @@ export function AppShell() {
   const hydrated = useEditorStore((s) => s.hydrated);
   const saveStatus = useEditorStore((s) => s.saveStatus);
   const persist = useEditorStore((s) => s.persist);
+  const [conflict, setConflict] = useState<SaveConflict | null>(null);
+  useEffect(() => {
+    const handle = (event: Event) => {
+      const detail = (event as CustomEvent<SaveConflict>).detail;
+      if (useEditorStore.getState().project !== detail.original) return;
+      setConflict(detail);
+      useEditorStore.setState({ project: detail.recovered });
+    };
+    window.addEventListener("cardcraft:save-conflict", handle);
+    return () => window.removeEventListener("cardcraft:save-conflict", handle);
+  }, []);
   const hydrationWarning = useEditorStore((s) => s.hydrationWarning);
   const theme = useEditorStore((s) => s.theme);
   const setTheme = useEditorStore((s) => s.setTheme);
@@ -162,6 +174,15 @@ export function AppShell() {
   const cropRatio = ({ square: 1, feed: 4 / 5, story: 9 / 16, landscape: 16 / 9 } as Record<string, number>)[previewCrop];
   const changePreviewZoom = (direction: -1 | 1) => setPreviewZoom(value => Math.min(3, Math.max(0.5, value + direction * 0.25)));
   const closePreview = () => {
+    if (origin.current) {
+      const state = useEditorStore.getState();
+      if (state.project.slides.some(page => page.id === origin.current?.page)) {
+        state.selectSlide(origin.current.page);
+        state.selectLayers(origin.current.layers);
+      }
+      setBoardMode(origin.current.board);
+      origin.current = undefined;
+    }
     setPreview(false);
     setPreviewPlaying(false);
     setTransitionRequest(undefined);
@@ -196,7 +217,22 @@ export function AppShell() {
     pen: { weight: 1, color: "#64748b" }, brush: { weight: 16, color: "#64748b" }, pencil: { weight: 3, color: "#64748b" },
   });
   const ink = isInk(activeTool) ? activeTool : "pen";
-  const [boardMode, setBoardMode] = useState(true);
+  const [boardMode, changeMode] = useState(true);
+  const pagePositions = useMemo(() => new Map<string, { x: number; y: number }>(), [project.id]);
+  const boardPan = useRef({ x: 0, y: 0 });
+  const modes = useRef({ board: true, boardZoom: 1, pageZoom: 1 });
+  const setBoardMode = useCallback((value: boolean | ((old: boolean) => boolean)) => {
+    const m = modes.current;
+    const next = typeof value === "function" ? value(m.board) : value;
+    if (next === m.board) return;
+    const store = useEditorStore.getState();
+    m[m.board ? "boardZoom" : "pageZoom"] = store.zoom;
+    m.board = next;
+    changeMode(next);
+    store.setZoom(m[next ? "boardZoom" : "pageZoom"]);
+  }, []);
+  const origin = useRef<{ board: boolean; page: string; layers: string[] } | undefined>(undefined);
+  const [exportSection, setExportSection] = useState<string>();
   const [focusMode, setFocusMode] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [projectTextMode, setProjectTextMode] = useState<"replace" | "rename">();
@@ -231,6 +267,8 @@ export function AppShell() {
   const setPanelWidth = (side: PanelSide, width: number) => setPanelPreferences((current) => side === "left" ? { ...current, leftWidth: width } : { ...current, rightWidth: width });
 
   const startPresentation = (kind: MockupKind | "canvas" = "canvas") => {
+    const state = useEditorStore.getState();
+    origin.current = { board: boardMode, page: state.selectedSlideId, layers: [...state.selectedLayerIds] };
     setMockupKind(kind);
     setPreviewZoom(1);
     setPreviewCrop("original");
@@ -555,8 +593,6 @@ export function AppShell() {
           const existingBlob = await loadAsset(id);
           if (existingBlob) assets[id] = existingBlob;
         }));
-        const missingAssets = [...referencedAssetIds].filter((id) => !assets[id]);
-        if (missingAssets.length) throw new Error(`This project is missing ${missingAssets.length} image asset${missingAssets.length === 1 ? "" : "s"}. Export it again with embedded images before importing.`);
         setPendingImport({
           project: structuredClone(targetProject),
           assets,
@@ -571,7 +607,7 @@ export function AppShell() {
   };
 
   const completeImport = async (asCopy: boolean) => {
-    if (!pendingImport || importing) return;
+    if (!pendingImport || importing || projectAssetIds(pendingImport.project).some(id => !pendingImport.assets[id])) return;
     setImporting(true);
     try {
       let nextProject = structuredClone(pendingImport.project);
@@ -673,13 +709,18 @@ export function AppShell() {
   const openSavedProject = async (savedProject: Project) => {
     try {
       await saveProject(project);
-      for (const id of projectAssetIds(savedProject)) {
+      const latest = await readStoredProject(savedProject.id);
+      if (!latest) {
+        setProjectsError("This project was deleted after you opened the project list.");
+        setSavedProjects(await loadProjects());
+        return;
+      }
+      for (const id of projectAssetIds(latest)) {
         if (useEditorStore.getState().assets[id]) continue;
         const blob = await loadAsset(id);
         if (blob) registerAsset(id, await assetSource(blob));
       }
-      await saveProject(savedProject);
-      replaceProject(structuredClone(savedProject));
+      replaceProject(structuredClone(latest));
       setProjectsOpen(false);
     } catch (error) {
       console.error("Could not open saved project", error);
@@ -767,7 +808,7 @@ export function AppShell() {
   }, [placeImage, registerAsset]);
 
   const artwork = <div ref={transitionSurface} className="h-full w-full">
-    <StageCanvas stroke={inkStyles[ink]} presentationZoom={preview ? mockupKind === "canvas" ? previewZoom : 1 : undefined}
+    <StageCanvas pagePositions={pagePositions} stroke={inkStyles[ink]} presentationZoom={preview ? mockupKind === "canvas" ? previewZoom : 1 : undefined}
       presentationCrop={preview ? cropRatio : undefined}
       presentationGuides={preview && previewGuides ? previewCrop === "story" || mockupKind === "story" ? "story" : mockupKind === "feed" ? "feed" : "standard" : undefined}
       onFollowPrototype={(id, transition) => {
@@ -792,8 +833,8 @@ export function AppShell() {
       {projectTextMode && <ProjectTextDialog mode={projectTextMode} close={() => setProjectTextMode(undefined)} />}
       <ProjectFontLoader />
       {fontsOpen && <ProjectFontsDialog close={() => setFontsOpen(false)} />}
-      {productionTool && <Suspense fallback={null}><ProductionTools key={project.id + productionTool} mode={productionTool}
-        close={() => setProductionTool(undefined)} prepareExport={prepareCanvasForExport}
+      {productionTool && <Suspense fallback={null}><ProductionTools key={project.id + productionTool} mode={productionTool} section={exportSection}
+        close={() => {setProductionTool(undefined); setExportSection(undefined);}} prepareExport={prepareCanvasForExport}
         review={() => { setProductionTool(undefined); setBoardMode(false); setRightPanelOpen(true); setRightPanelTab("review"); }} /></Suspense>}
       {publishReviewOpen && <PublishReview close={() => setPublishReviewOpen(false)} />}
       <HistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} />
@@ -831,6 +872,7 @@ export function AppShell() {
             <p className="font-medium text-[var(--text-main)]">{pendingImport.fileName}</p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">{pendingImport.project.slides.length} slides · {Object.keys(pendingImport.assets).length} image assets</p>
           </div>
+          <BackupPreview project={pendingImport.project} blobs={pendingImport.assets} />
           {pendingImport.conflict ? (
             <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">This file has the same project ID as the open project, but its contents differ. Choose whether to replace the open version or keep both.</p>
           ) : (
@@ -838,8 +880,8 @@ export function AppShell() {
           )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={importing} onClick={() => setPendingImport(null)}>Cancel</Button>
-            <Button disabled={importing} onClick={() => void completeImport(true)}>Import as copy</Button>
-            <Button variant="accent" disabled={importing} onClick={() => void completeImport(false)}>{importing ? "Importing…" : "Replace current project"}</Button>
+            <Button variant="accent" disabled={importing || projectAssetIds(pendingImport.project).some(id => !pendingImport.assets[id])} onClick={() => void completeImport(true)}>Import as copy</Button>
+            <Button disabled={importing || projectAssetIds(pendingImport.project).some(id => !pendingImport.assets[id])} onClick={() => void completeImport(false)}>{importing ? "Importing…" : "Replace current project"}</Button>
           </div>
         </div>}
       </Modal>
@@ -869,7 +911,7 @@ export function AppShell() {
           </Button>
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => setHistoryOpen(true)} title="Version history" aria-label="Version history"><History className="size-3.5" /></Button>
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => setFocusMode((value) => !value)} title="Toggle distraction-free canvas (Ctrl/⌘+Shift+\\)" aria-label={focusMode ? "Exit distraction-free canvas" : "Enter distraction-free canvas"}>{focusMode ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}</Button>
-          <ShareMenu
+          <ShareMenu onExport={() => { setExportSection(undefined); setProductionTool("export"); }}
             onBeforeExport={prepareCanvasForExport}
             onSaveFile={exportProjectJson}
             onImportFile={importProjectJson}
@@ -881,6 +923,16 @@ export function AppShell() {
           />
         </div>
       </header>
+      {conflict && project.id === conflict.recovered.id && <div role="status" className="flex items-center gap-3 p-2 text-xs">
+        Another tab saved a newer version. Your edits are in a recovered copy.
+        <button className="underline" onClick={async () => {
+          try {
+            const latest = await readStoredProject(conflict.original.id);
+            if (latest) await openSavedProject(latest);
+          } catch { alert("Could not open the latest version. Your recovered copy is available in Projects."); }
+        }}>Open latest version</button>
+        <button className="underline" onClick={() => setConflict(null)}>Keep editing copy</button>
+      </div>}
       {hydrationWarning && (
         <div role="status" className="flex items-center justify-between border-b border-amber-500/20 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
           <span>{hydrationWarning}</span>
@@ -966,7 +1018,7 @@ export function AppShell() {
               </div>}
               <div className="min-h-0 flex-1">
                 <div data-workspace-panel="file" hidden={activeLeftPanel !== "file"} className="h-full">
-                  <FigmaLeftSidebar active={leftPanelOpen && activeLeftPanel === "file"} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
+                  <FigmaLeftSidebar onExportSection={name => { setExportSection(name); setProductionTool("export"); }} active={leftPanelOpen && activeLeftPanel === "file"} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
                 </div>
                 <div data-workspace-panel="assets" hidden={activeLeftPanel !== "assets"} className="h-full">
                   {assetsMounted && <Suspense fallback={<p role="status" className="p-3 text-xs text-[var(--text-muted)]">Opening assets…</p>}>
@@ -1046,7 +1098,7 @@ export function AppShell() {
             }}>
             <div className="h-full w-full overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)]/35 shadow-2xl backdrop-blur-xs">
               {boardMode && !preview ? (
-                <BoardView zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
+                <BoardView memory={boardPan} zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
               ) : (
                 <Suspense
                   fallback={
@@ -1188,29 +1240,30 @@ export function AppShell() {
           {preview && <div className="flex h-11 shrink-0 items-center justify-center gap-2 border-t border-[var(--border-base)] bg-[var(--bg-surface)] px-2">
             {previewMessage && <span role="status" className="absolute bottom-12 right-2 z-20 max-w-[80%] rounded-md bg-[var(--bg-surface)] p-2 text-xs shadow-lg">{previewMessage}</span>}
             <Button variant="ghost" className="w-8 px-0" onClick={() => navigatePreview(-1)} disabled={previewPage <= 0} aria-label="Previous page"><ChevronLeft size={16} /></Button>
-            <select aria-label="Jump to preview page" className="max-w-[50vw] truncate rounded-md border border-[var(--border-base)] bg-[var(--bg-input)] px-2 py-1 text-xs"
+            <select aria-label="Jump to preview page" className="w-44 max-w-[35vw] truncate rounded-md border border-[var(--border-base)] bg-[var(--bg-input)] px-2 py-1 text-xs"
               value={slide?.id ?? ""} onChange={event => {
                 setTransitionRequest(undefined);
                 useEditorStore.getState().selectSlide(event.target.value);
               }}>
-              {project.slides.map((page, index) => <option key={page.id} value={page.id}>{index + 1}. {pageName(page, index)}</option>)}
+              {project.slides.map((page, index) => <option key={page.id} value={page.id}>{pageName(page, index)}</option>)}
             </select>
-            <span className="text-xs tabular-nums text-[var(--text-muted)]">{previewPage + 1} / {project.slides.length}</span>
+            <span className="text-xs tabular-nums text-[var(--text-muted)]">{previewPage + 1} of {project.slides.length}</span>
             <Button variant="ghost" className="w-8 px-0" onClick={() => navigatePreview(1)} disabled={previewPage >= project.slides.length - 1} aria-label="Next page"><ChevronRight size={16} /></Button>
             <Button variant="ghost" className="px-2" disabled={project.slides.length < 2} aria-pressed={previewPlaying}
               onClick={() => setPreviewPlaying(value => !value)}>{previewPlaying ? "Pause" : "Autoplay"}</Button>
           </div>}
           {!preview && (
             <div className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-base)] bg-[var(--bg-surface)]/90 px-4 text-[10px] text-[var(--text-muted)]">
-              <span>
-                {boardMode
+              <nav aria-label="Workspace location">
+                {!boardMode && slide && <><button className="underline" onClick={() => setBoardMode(true)}>Board</button> › {slide.section && slide.section + " › "}{pageName(slide, project.slides.indexOf(slide))} · </>}
+                <span>{boardMode
                   ? `Infinite canvas · ${project.slides.length} frames`
                   : slide
                   ? `Page ${project.slides.findIndex((item) => item.id === slide.id) + 1} of ${
                       project.slides.length
                     }`
-                  : "No page selected"}
-              </span>
+                  : "No page selected"}</span>
+              </nav>
               <span>
                 {boardMode
                   ? "Select a frame · double-click to edit"

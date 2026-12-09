@@ -5,7 +5,7 @@ import { exportMultiFormatQueue } from "../../export/queue";
 import { readStoredJson, writeStoredValue } from "../../lib/safe-storage";
 import { pageName } from "../../model/names";
 import { ASPECT_PRESETS } from "../../model/presets";
-import { csvPageCopies, parseCsv, resizePageCopies } from "../../model/production-pages";
+import { csvBindings, csvPageCopies, parseCsv, resizePageCopies } from "../../model/production-pages";
 import { activeSlide, useEditorStore } from "../../model/store";
 import type { AspectId, DesignVariable, Slide } from "../../model/types";
 import { MAX_PROJECT_PAGES } from "../../model/validation";
@@ -13,15 +13,15 @@ import { SlidePreview } from "./SlidePreview";
 
 export type ProductionTool = "variables" | "resize" | "export" | "csv";
 
-export function ProductionTools({ mode, close, review, prepareExport }: {
-  mode: ProductionTool; close: () => void; review: () => void;
+export function ProductionTools({ mode, close, review, prepareExport, section }: {
+  section?: string; mode: ProductionTool; close: () => void; review: () => void;
   prepareExport: () => Promise<(() => void) | undefined>;
 }) {
   const title = { variables: "Design variables", resize: "Resize into formats", export: "Batch export profiles", csv: "Generate pages from CSV" }[mode];
   const [exporting, setExporting] = useState(false);
   return <Modal open title={title} onOpenChange={open => { if (!open && !exporting) close(); }}>
     {mode === "variables" ? <Variables />
-      : mode === "export" ? <ExportProfiles prepare={prepareExport} running={exporting} setRunning={setExporting} />
+      : mode === "export" ? <ExportProfiles close={close} section={section} prepare={prepareExport} running={exporting} setRunning={setExporting} />
       : <GeneratePages mode={mode} review={review} />}
     <div className="mt-3 flex justify-end"><Button type="button" disabled={exporting} onClick={close}>Done</Button></div>
   </Modal>;
@@ -81,8 +81,24 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
       const names = new Map(Object.entries(assets).flatMap(([id, asset]) => asset.name && !asset.isFont
         ? [[asset.name.trim().toLowerCase(), id] as const] : []));
       const rows = mode === "csv" ? parseCsv(csv) : [];
-      if ((mode === "resize" ? formats.length : rows.length) > remaining) throw new Error(`Only ${remaining} more pages fit in this project.`);
-      const copies = mode === "resize" ? resizePageCopies(page, formats) : csvPageCopies(page, rows, names);
+      const bindings = csvBindings(page);
+      const problems: string[] = [];
+      let validRows = 0;
+      const copies = mode === "resize" ? resizePageCopies(page, formats) : rows.flatMap((row, index) => {
+        try {
+          const missing = bindings.find(binding => !row.get(binding.column)?.trim());
+          if (missing) throw new Error("Missing value for " + missing.column);
+          if (validRows > remaining) return [];
+          const result = csvPageCopies(page, [row], names, index);
+          validRows++;
+          return result;
+        } catch (cause) {
+          problems.push(`Row ${index + 2}: ${cause instanceof Error ? cause.message : "Invalid data"}`);
+          return [];
+        }
+      });
+      if (copies.length > remaining) throw new Error(`Only ${remaining} more pages fit in this project.`);
+      setError(problems.join("\n"));
       setPreview(copies);
     } catch (error) {
       setPreview([]);
@@ -105,9 +121,12 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
       <Field label="CSV data"><textarea className="min-h-28 rounded border border-[var(--border-base)] bg-[var(--bg-input)] p-2 font-mono text-xs"
         value={csv} maxLength={1_000_000} onChange={event => { setCsv(event.target.value); setPreview([]); }} /></Field>
     </>}
-    {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
+    {mode === "csv" && page && <details><summary>Column mapping</summary>{csvBindings(page).map((binding, i) =>
+      <p key={i}>{binding.column} → {binding.target}</p>)}</details>}
+    {error && <p role="alert" className="max-h-32 overflow-auto whitespace-pre-line text-xs text-rose-500">{error}</p>}
     {preview.length > 0 && <>
       <p role="status" className="text-xs text-[var(--text-muted)]">{preview.length} pages ready</p>
+      {mode === "csv" && <details><summary>Longest text</summary><p>{preview.flatMap(page => page.layers.flatMap(layer => layer.type === "text" ? [layer.text] : [])).reduce((a, b) => a.length >= b.length ? a : b, "")}</p></details>}
       <div className="grid max-h-56 grid-cols-3 gap-2 overflow-auto">{preview.slice(0, 12).map((item, index) =>
         <div key={item.id}><SlidePreview slide={item} className="h-24" /><p className="truncate text-[10px]">{pageName(item, index)}</p></div>)}</div>
     </>}
@@ -119,24 +138,24 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
 }
 
 type ExportProfile = { id: string; name: string; filename: string; format: "png" | "webp" | "both"; scale: number; pages: string[]; all: boolean };
-function ExportProfiles({ prepare, running, setRunning }: {
+function ExportProfiles({ prepare, running, setRunning, section, close }: {
+  section?: string; close: () => void;
   prepare: () => Promise<(() => void) | undefined>; running: boolean; setRunning: (running: boolean) => void;
 }) {
   const project = useEditorStore(state => state.project);
   const key = `cardcraft:export-profiles:${project.id}`;
+  const page = useEditorStore(activeSlide);
   const [profiles, setProfiles] = useState(() => readStoredJson<ExportProfile[]>(key, []));
-  const [draft, setDraft] = useState<ExportProfile>({ id: "", name: "", filename: project.name, format: "png", scale: 1, all: true, pages: [] });
+  const [draft, setDraft] = useState<ExportProfile>({ id: "", name: "", filename: project.name, format: "png", scale: 1, all: !section, pages: section ? project.slides.filter(page => page.section === section).map(page => page.id) : [] });
   const [status, setStatus] = useState("");
   const ids = useMemo(() => new Set(project.slides.filter(page => draft.all || draft.pages.includes(page.id)).map(page => page.id)), [draft, project.slides]);
   const assets = useEditorStore(state => state.assets);
   const sections = [...new Set(project.slides.flatMap(page => page.section ? [page.section] : []))];
-  const issues = project.slides.flatMap((page, index) => {
-    if (!ids.has(page.id)) return [];
-    const missing = projectAssetIds({ ...project, slides: [page], deletedPages: [], components: [], fonts: [] }).filter(id => !assets[id]);
-    const reduced = clampPixelRatio(page.width, page.height, draft.scale).clamped;
-    return missing.length || reduced ? [{ id: page.id, name: pageName(page, index), missing: missing.length, reduced }] : [];
-  });
-  const missingMedia = issues.some(issue => issue.missing);
+  const dismissedKey = "cardcraft:preflight-dismissed:" + project.id;
+  const [dismissed, setDismissed] = useState(() => readStoredJson<string[]>(dismissedKey, []));
+  const allIssues = useExportIssues(project.slides, ids, assets, draft.scale);
+  const issues = allIssues.filter(issue => !issue.crop || !dismissed.includes(issue.key));
+  const missingMedia = issues.some(issue => issue.blocking);
   const run = async () => {
     let restore: (() => void) | undefined;
     setRunning(true);
@@ -158,6 +177,14 @@ function ExportProfiles({ prepare, running, setRunning }: {
     <div className="flex flex-wrap gap-1">{profiles.map(profile => <Button key={profile.id} onClick={() => setDraft(profile)}>{profile.name}</Button>)}</div>
     <Field label="Profile name"><Input value={draft.name} maxLength={80} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field>
     <Field label="Output filename"><Input value={draft.filename} maxLength={80} onChange={event => setDraft({ ...draft, filename: event.target.value })} /></Field>
+    <small>Use {"{index}"} for carousel order and {"{page}"} for the page name.</small>
+    {page && <details><summary>Publishing copy</summary>
+      <Field label="Page"><NativeSelect value={page.id} onChange={event => useEditorStore.getState().selectSlide(event.target.value)}>
+        {project.slides.map((item, index) => <option key={item.id} value={item.id}>{pageName(item, index)}</option>)}
+      </NativeSelect></Field>
+      <Field label="Caption"><textarea maxLength={10000} value={page.publishingCaption ?? ""} onChange={event => useEditorStore.getState().updateSlide({ publishingCaption: event.target.value })} /></Field>
+      <Field label="Alt text"><textarea maxLength={2000} value={page.altText ?? ""} onChange={event => useEditorStore.getState().updateSlide({ altText: event.target.value })} /></Field>
+    </details>}
     <div className="grid grid-cols-2 gap-2">
       <Field label="Format"><NativeSelect value={draft.format} onChange={event => setDraft({ ...draft, format: event.target.value as ExportProfile["format"] })}>
         <option value="png">PNG</option><option value="webp">WebP</option><option value="both">PNG and WebP</option>
@@ -167,7 +194,12 @@ function ExportProfiles({ prepare, running, setRunning }: {
       </NativeSelect></Field>
     </div>
     <div className="grid max-h-40 gap-1 overflow-auto">
-      {sections.length > 0 && <Field label="Select carousel section"><NativeSelect value="" onChange={event => {
+      <div className="flex gap-1"><Button onClick={() => setDraft({ ...draft, all: false, pages: [useEditorStore.getState().selectedSlideId] })}>Current page</Button>
+      <Button onClick={() => setDraft({ ...draft, all: false, pages: [] })}>Select pages…</Button></div>
+      {sections.length > 0 && <Field label="Select carousel section"><NativeSelect value={draft.all ? "" : sections.find(name => {
+        const members = project.slides.filter(page => page.section === name);
+        return members.length === ids.size && members.every(page => ids.has(page.id));
+      }) ?? ""} onChange={event => {
         const section = event.target.value;
         if (section) setDraft({ ...draft, all: false, pages: project.slides.filter(page => page.section === section).map(page => page.id) });
       }}><option value="">Choose a section</option>{sections.map(section => <option key={section}>{section}</option>)}</NativeSelect></Field>}
@@ -179,12 +211,33 @@ function ExportProfiles({ prepare, running, setRunning }: {
     </div>
     <div className="grid gap-1 text-xs" aria-label="Export preflight">
       <p>{ids.size} {ids.size === 1 ? "page" : "pages"} selected{ids.size && !issues.length ? " · Ready to export" : ""}</p>
+      <details><summary>Output dimensions</summary><ul className="max-h-24 overflow-auto">{project.slides.map((page, index) => {
+        if (!ids.has(page.id)) return null;
+        const ratio = clampPixelRatio(page.width, page.height, draft.scale).ratio;
+        return <li key={page.id}>{pageName(page, index)} · {Math.round(page.width * ratio)} × {Math.round(page.height * ratio)} px</li>;
+      })}</ul></details>
       {issues.length > 0 && <ul className="max-h-24 overflow-auto">
-        {issues.map(issue => <li key={issue.id}>{issue.name} · {[
-          issue.missing ? `${issue.missing} missing media ${issue.missing === 1 ? "asset" : "assets"}` : "",
-          issue.reduced ? "Resolution will be reduced" : "",
-        ].filter(Boolean).join(" · ")}</li>)}
+        {issues.map(issue => {
+          const index = project.slides.findIndex(page => page.id === issue.pageId);
+          const page = project.slides[index];
+          const layer = page.layers.find(item => item.id === issue.layerId);
+          return <li key={issue.key} className="py-1">{pageName(page, index)} · {layer && (layer.name || layer.type) + " · "}{issue.message}
+            <button type="button" className="ml-2 underline" onClick={() => {
+              const store = useEditorStore.getState();
+              store.selectSlide(page.id);
+              store.selectLayer(issue.layerId ?? null);
+              close();
+            }}>{layer ? "Go to layer" : "Go to page"}</button>
+            {issue.crop && <button type="button" className="ml-2 underline" onClick={() => {
+              const next = [...dismissed, issue.key];
+              setDismissed(next); writeStoredValue(dismissedKey, JSON.stringify(next));
+            }}>Allow this crop</button>}
+          </li>;
+        })}
       </ul>}
+      {dismissed.length > 0 && <button type="button" className="justify-self-start underline" onClick={() => {
+        setDismissed([]); writeStoredValue(dismissedKey, "[]");
+      }}>Reset allowed crops</button>}
     </div>
     {status && <p role="status" className="text-xs">{status}</p>}
     <div className="flex justify-end gap-2">
@@ -197,5 +250,5 @@ function ExportProfiles({ prepare, running, setRunning }: {
     </div>
   </fieldset>;
 }
-import { projectAssetIds } from "../../lib/idb";
+import { useExportIssues } from "../../export/preflight";
 import { clampPixelRatio } from "../../export/pixel-ratio";

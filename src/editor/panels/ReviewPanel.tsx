@@ -7,6 +7,7 @@ import { frameAncestors, frameTransform } from "../../model/frames";
 import Konva from "konva";
 import { useRef, useState } from "react";
 import { ingestImage } from "../../lib/image-ingest";
+import { PageApproval } from "./PageApproval";
 
 type ReviewIssue = { id: string; layerId?: string; assetId?: string; title: string; detail: string; kind: "warning" | "info" };
 
@@ -96,6 +97,7 @@ export function ReviewPanel() {
   }
 
   return <div className="flex h-full flex-col overflow-y-auto">
+    <PageApproval page={slide} key={slide.id} />
     <input hidden ref={input} type="file" accept="image/*" onChange={async event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";

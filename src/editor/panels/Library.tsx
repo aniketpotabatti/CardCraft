@@ -22,6 +22,15 @@ import { useShallow } from "zustand/react/shallow";
 import { readStoredJson, writeStoredValue } from "../../lib/safe-storage";
 
 export type LibraryTab = "templates" | "layouts" | "text" | "components" | "styles" | "media";
+function FieldReplacement({ assets, current, value, change }: {
+  assets: Record<string, { name?: string; isFont?: boolean }>; current: string; value: string; change: (id: string) => void;
+}) {
+  return <NativeSelect aria-label="Replacement image" value={value} onChange={event => change(event.target.value)}>
+    <option value="">Choose replacement image</option>
+    {Object.entries(assets).filter(([id, asset]) => id !== current && !asset.isFont).map(([id, asset]) =>
+      <option key={id} value={id}>{asset.name || id}</option>)}
+  </NativeSelect>;
+}
 type TemplateView = "all" | "favorites" | "recent";
 type SavedTemplate = Omit<StarterTemplate, "createPages"> & { slide: Slide };
 type TemplatePreview = { template: Omit<StarterTemplate, "createPages">; pages: Slide[] };
@@ -95,6 +104,8 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({ completed: 0, total: 0 });
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [usageId, setUsageId] = useState("");
+  const [replacement, setReplacement] = useState("");
   const [renamePrefix, setRenamePrefix] = useState("Asset");
   const inputRef = useRef<HTMLInputElement>(null);
   const templatePackInputRef = useRef<HTMLInputElement>(null);
@@ -106,6 +117,14 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
 
   const assets = useEditorStore((s) => s.assets);
   const project = useEditorStore((s) => s.project);
+  const usages = !usageId ? [] : project.slides.flatMap((page, index) => [page, ...page.layers].flatMap(owner => {
+    const paints = [...owner.fills ?? [], ...owner.strokes ?? []];
+    const used = ("background" in owner && owner.background.kind === "image" && owner.background.assetId === usageId)
+      || ("type" in owner && owner.type === "image" && owner.assetId === usageId)
+      || paints.some(paint => paint.posterId === usageId || paint.kind !== "video" && paint.assetId === usageId);
+    return used ? [{ pageId: page.id, layerId: "type" in owner ? owner.id : undefined,
+      label: (page.name || "Page " + (index + 1)) + ("type" in owner ? " · " + (owner.name || owner.type) : "") }] : [];
+  }));
   const remainingPages = MAX_PROJECT_PAGES - project.slides.length;
   const slide = useEditorStore((s) => activeSlide(s));
   const selectedLayers = useEditorStore(useShallow(activeLayers));
@@ -804,11 +823,21 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                       <Trash2 className="size-3" />
                     </button>
                   </div>
+                  <button className="text-xs underline" onClick={() => { setUsageId(id); setReplacement(""); }}>View usage</button>
                   {asset.unsplash && <div className="px-0.5 pt-1"><StockCredit photo={asset.unsplash} /></div>}
                   </div>
                 ))}
               </div>
             )}
+            <Modal open={!!usageId} title="Image usage" onOpenChange={open => { if (!open) setUsageId(""); }}>
+              <p>{new Set(usages.map(item => item.pageId)).size} affected pages</p>
+              <FieldReplacement assets={assets} current={usageId} value={replacement} change={setReplacement} />
+              {usages.map(item => <div className="flex justify-between gap-2" key={item.pageId + "/" + item.layerId}>
+                <Button onClick={() => { const store = useEditorStore.getState(); store.selectSlide(item.pageId); store.selectLayer(item.layerId ?? null); setUsageId(""); }}>{item.label}</Button>
+                <Button disabled={!replacement} onClick={() => useEditorStore.getState().relinkImageAsset(usageId, replacement, item)}>Replace here</Button>
+              </div>)}
+              <Button disabled={!replacement || !usages.length} onClick={() => useEditorStore.getState().relinkImageAsset(usageId, replacement)}>Replace across project</Button>
+            </Modal>
           </div>
         )}
       </div>

@@ -4,11 +4,11 @@ import { ArrowUpRight, Move } from "lucide-react";
 import { SlidePreview } from "../panels/SlidePreview";
 import { useEditorStore } from "../../model/store";
 
-export function BoardView({ zoom, onOpenPage }: { zoom: number; onOpenPage: () => void }) {
+export function BoardView({ zoom, onOpenPage, memory }: { memory: {current: {x:number; y:number}}; zoom: number; onOpenPage: () => void }) {
   const project = useEditorStore((state) => state.project);
   const selectedId = useEditorStore((state) => state.selectedSlideId);
   const selectSlide = useEditorStore((state) => state.selectSlide);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [pan, setPan] = useState(memory.current);
   const dragStart = useRef<{ id: number; x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
 
@@ -31,7 +31,8 @@ export function BoardView({ zoom, onOpenPage }: { zoom: number; onOpenPage: () =
         suppressClick.current = true;
         event.currentTarget.setPointerCapture(event.pointerId);
       }
-      setPan({ x: start.panX + x, y: start.panY + y });
+      memory.current = { x: start.panX + x, y: start.panY + y };
+      setPan(memory.current);
     }}
     onPointerUp={() => { dragStart.current = null; }}
     onPointerCancel={() => { dragStart.current = null; }}

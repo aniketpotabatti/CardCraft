@@ -1,4 +1,4 @@
-import { get, set, setMany, del, keys } from "idb-keyval";
+import { get, set, createStore, promisifyRequest, del, keys } from "idb-keyval";
 import type { BrandKit, Layer, Project } from "../model/types";
 
 const PROJECT_KEY = "card-studio:project";
@@ -86,20 +86,65 @@ export async function deleteReusableComponent(id: string): Promise<void> {
   await del(COMPONENT_PREFIX + id);
 }
 
-export async function saveProject(project: Project, outgoing?: Project, assets?: Record<string, Blob>): Promise<void> {
-  const records: [string, Project | string | Blob][] = [
-    [PROJECT_PREFIX + project.id, project],
-    [CURRENT_PROJECT_KEY, project.id],
-  ];
-  if (outgoing && outgoing.id !== project.id) records.push([PROJECT_PREFIX + outgoing.id, outgoing]);
-  for (const [id, blob] of Object.entries(assets ?? {})) records.push([ASSET_PREFIX + id, blob]);
-  await setMany(records);
+// Use the same store as idb-keyval's default helpers. Compare and write under
+// one IndexedDB write lock, including the outgoing page on project switches.
+const projectStore = createStore("keyval-store", "keyval");
+const baselines = new Map<string, string>();
+const recoveredDocuments = new WeakSet<Project>();
+export type SaveConflict = { original: Project; recovered: Project };
+
+export async function readStoredProject(id: string) {
+  const project = await get<Project>(PROJECT_PREFIX + id);
+  if (project) baselines.set(id, JSON.stringify(project));
+  return project;
+}
+
+let saveQueue = Promise.resolve();
+export function saveProject(project: Project, outgoing?: Project, assets?: Record<string, Blob>): Promise<void> {
+  const write = async () => {
+    const conflicts: SaveConflict[] = [];
+    const written: Project[] = [];
+    await projectStore("readwrite", async store => {
+      const committed = promisifyRequest(store.transaction);
+      const documents = outgoing && outgoing.id !== project.id ? [outgoing, project] : [project];
+      for (const document of documents) {
+        if (document === outgoing && recoveredDocuments.has(document)) continue;
+        const existing = await promisifyRequest<Project | undefined>(store.get(PROJECT_PREFIX + document.id));
+        let target = document;
+        if (existing) {
+          const stored = JSON.stringify(existing);
+          const proposed = JSON.stringify(document);
+          const baseline = baselines.get(document.id);
+          // Switching away from an untouched, stale tab must preserve the newer record.
+          if (document === outgoing && proposed === baseline && stored !== baseline) continue;
+          if (stored !== baseline && stored !== proposed) {
+            const id = crypto.randomUUID();
+            target = { ...document, id, name: document.name + " (recovered copy)" };
+            if (document === project) conflicts.push({ original: document, recovered: target });
+          }
+        }
+        store.put(target, PROJECT_PREFIX + target.id);
+        written.push(target);
+        if (document === project) store.put(target.id, CURRENT_PROJECT_KEY);
+      }
+      for (const [id, blob] of Object.entries(assets ?? {})) store.put(blob, ASSET_PREFIX + id);
+      await committed;
+    });
+    for (const item of written) baselines.set(item.id, JSON.stringify(item));
+    for (const detail of conflicts) {
+      recoveredDocuments.add(detail.original);
+      window.dispatchEvent(new CustomEvent("cardcraft:save-conflict", { detail }));
+    }
+  };
+  const result = saveQueue.then(write);
+  saveQueue = result.catch(() => {});
+  return result;
 }
 
 export async function loadProject(): Promise<Project | undefined> {
   const currentId = await get<string>(CURRENT_PROJECT_KEY);
   if (currentId) {
-    const current = await get<Project>(PROJECT_PREFIX + currentId);
+    const current = await readStoredProject(currentId);
     if (current) return current;
   }
   const legacy = await get<Project>(PROJECT_KEY);

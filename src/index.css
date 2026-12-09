@@ -333,3 +333,16 @@ button:not(:disabled):active {
     transform: none;
   }
 }
+
+@media (max-height: 800px) {
+  .inspector-section-heading {
+    position: sticky;
+    top: 2.5rem;
+    z-index: 2;
+    padding-block: 4px;
+    background: var(--bg-surface);
+  }
+  [aria-label="Inspector panel"] :is(input, button, select) {
+    scroll-margin-block: 5rem 1rem;
+  }
+}

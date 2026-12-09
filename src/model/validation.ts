@@ -115,6 +115,7 @@ function isAutoSizing(value: unknown) {
 export function isLayer(value: unknown): value is Layer {
   if (!isRecord(value) || (value.name !== undefined && !hasText(value.name, 256)) || !optionalBoolean(value, "strokeVisible") || !hasText(value.id, 256) || !finite(value.x) || !finite(value.y) || !finite(value.width, 1, 100_000)) return false;
   if (!optionalFinite(value, "rotation", -360_000, 360_000) || !optionalFinite(value, "opacity", 0, 1)) return false;
+  if (value.contentLink !== undefined && !hasText(value.contentLink, 80)) return false;
   if (value.blendMode !== undefined && !["source-over", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion"].includes(String(value.blendMode))) return false;
   if (!optionalBoolean(value, "shadowEnabled") || !optionalFinite(value, "shadow", 0, 1000) || !optionalFinite(value, "shadowOpacity", 0, 1)
     || !optionalFinite(value, "shadowOffsetX", -100_000, 100_000) || !optionalFinite(value, "shadowOffsetY", -100_000, 100_000)
@@ -165,6 +166,11 @@ function validCompoundPath(value: unknown) {
 function isSlide(value: unknown): value is Slide {
   if (!isRecord(value) || (value.name !== undefined && !hasText(value.name, 256)) || !hasText(value.id, 256) || !isBackground(value.background) || !Array.isArray(value.layers) || value.layers.length > 1000) return false;
   if (value.section !== undefined && !hasText(value.section, 80)) return false;
+  if (value.publishingCaption !== undefined && !hasText(value.publishingCaption, 10000) ||
+      value.altText !== undefined && !hasText(value.altText, 2000)) return false;
+  if (value.reviewDecision !== undefined && (!isRecord(value.reviewDecision) ||
+    !["approved", "changes"].includes(String(value.reviewDecision.status)) ||
+    !hasText(value.reviewDecision.revision, 64) || !hasText(value.reviewDecision.snapshotId, 256))) return false;
   if (!finite(value.width, 1, 100_000) || !finite(value.height, 1, 100_000) || !finite(value.padding, 0, 100_000) || !finite(value.gap, 0, 100_000) || !finite(value.cornerRadius, 0, 100_000)) return false;
   if (!value.layers.every(isLayer) || !isRecord(value.watermark)) return false;
   return typeof value.watermark.enabled === "boolean" && finite(value.watermark.size, 0, 100_000)

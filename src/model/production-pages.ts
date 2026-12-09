@@ -47,7 +47,15 @@ export function parseCsv(input: string) {
   return records.map(record => new Map(columns.map((column, index) => [column, record[index]])));
 }
 
-export function csvPageCopies(source: Slide, rows: Map<string, string>[], imageNames: Map<string, string>) {
+export function csvBindings(source: Slide) {
+  const fields = [{ name: "Page name", text: source.name ?? "" }, ...source.layers.flatMap(layer =>
+    layer.type === "text" ? [{ name: layer.name || "Text", text: layer.text }] :
+    layer.type === "image" ? [{ name: "Image", text: layer.name ?? "" }] : [])];
+  return fields.flatMap(field => [...field.text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)]
+    .map(match => ({ column: match[1].trim(), target: field.name })));
+}
+
+export function csvPageCopies(source: Slide, rows: Map<string, string>[], imageNames: Map<string, string>, offset = 0) {
   const substitute = (content: string, row: Map<string, string>) => content.replaceAll(/\{\{\s*([^{}]+?)\s*\}\}/g,
     (match, key: string) => row.get(key.trim()) ?? match);
   return rows.map((row, index) => {
@@ -56,16 +64,16 @@ export function csvPageCopies(source: Slide, rows: Map<string, string>[], imageN
       if (layer.type === "text") {
         const text = substitute(layer.text, row);
         if (text.length > 100_000) throw new Error("A generated text layer exceeds the length limit.");
-        return { ...layer, text };
+        return { ...layer, text, ...(text !== layer.text ? { contentLink: undefined } : {}) };
       }
       if (layer.type === "image" && layer.name && /^\{\{.+\}\}$/.test(layer.name)) {
         const name = substitute(layer.name, row).trim();
         const assetId = imageNames.get(name.toLowerCase());
         if (!assetId) throw new Error(`Image “${name}” is missing from Your media.`);
-        return { ...layer, assetId, videoAssetId: undefined };
+        return { ...layer, assetId, videoAssetId: undefined, contentLink: undefined };
       }
       return layer;
     });
-    return { ...page, layers, name: `${substitute(source.name ?? "Page", row)} · ${index + 1}`.slice(0, 256) };
+    return { ...page, layers, name: `${substitute(source.name ?? "Page", row)} · ${offset + index + 1}`.slice(0, 256) };
   });
 }

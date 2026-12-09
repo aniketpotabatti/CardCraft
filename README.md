@@ -28,7 +28,7 @@ Everything runs entirely in your browser using an HTML5 Canvas rendering pipelin
 
 ## Key Highlights
 
-- **100% Client-Side & Privacy-First**: No servers, no signups, no cloud telemetry. Images, fonts, and project states are stored locally on your device via IndexedDB.
+- **Local-First Editing**: Uploaded images and project state are stored on your device via IndexedDB. Optional Unsplash search uses a server-side API route and displays photos from Unsplash.
 - **Pixel-Perfect Canvas Engine**: Built on HTML5 Canvas / Konva. Avoids DOM rasterization bugs; exports match preview pixel-for-pixel at up to **3× resolution (300 DPI equivalent)**.
 - **Multi-Slide Carousel Studio**: Reorder, duplicate, and manage multi-slide sequences with native drag-and-drop (`dnd-kit`). Export complete decks as a single `.zip` archive or individual high-res PNGs.
 - **Intelligent Contrast-Aware Watermarking**: Automatically evaluates canvas luminance beneath brand watermarks and dynamically toggles light/dark modes for maximum legibility.
@@ -114,6 +114,20 @@ By maintaining an explicit layer graph rendered through Konva, exports are deter
    npm run dev
    ```
    Open [http://localhost:5173](http://localhost:5173) in your browser.
+
+### Optional Unsplash stock photos
+
+Create an Unsplash developer application and put its **Access Key** in an ignored `.env.local` file as `UNSPLASH_ACCESS_KEY=your_access_key`. Restart Vite, then open **Assets → Media → Stock photos**. The same configuration works with `npm run preview`.
+
+For a static production build, run `node --env-file=.env.local unsplash-proxy.ts` with Node 22.17 or newer and route same-origin requests under `/api/unsplash/` to the proxy at `127.0.0.1:5180`. Set `UNSPLASH_PROXY_PORT` to change the port. Keep the environment file on the server. The application does not use an Unsplash Secret Key.
+
+Stock photos remain linked to Unsplash across saves and backups, so loading them requires internet access. Apply for production access before opening the integration to general use. [Unsplash API guidelines](https://help.unsplash.com/en/articles/2511245-unsplash-api-guidelines)
+
+### Optional hosted design reviews
+
+Set a private `CARDCRAFT_REVIEW_PUBLISH_KEY` in `.env.local` and restart Vite. Use **Publish a review** in the command palette and enter that key to publish a fixed copy of the current project. The two generated links grant view and comment access respectively. Keep the publishing key on the server and share the generated links with their intended recipients.
+
+For production, run the same Node proxy used for Unsplash and route same-origin `/api/reviews` requests to it over HTTPS. Set `CARDCRAFT_REVIEW_DIR` to a private persistent directory outside the public web root. Published snapshots are separate from live collaboration rooms. To share a newer version, publish a new snapshot.
 
 ---
 

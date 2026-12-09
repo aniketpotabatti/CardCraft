@@ -8,7 +8,7 @@ import type { Project } from "../../model/types";
 import { isProjectDocument } from "../../model/validation";
 import { SlidePreview } from "./SlidePreview";
 
-type Note = { id: string; pageId: string; author: string; body: string; createdAt: number };
+type Note = { id: string; pageId: string; author: string; body: string; createdAt: number; decision?: "approved" | "changes" };
 type SharedReview = { project: Project; assets: Record<string, string>; canComment: boolean; comments: Note[] };
 
 async function request<T>(path: string, token: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -79,6 +79,7 @@ export function SharedReviewPage({ id, token }: { id: string; token: string }) {
   const [pageId, setPageId] = useState("");
   const [error, setError] = useState("");
   const [body, setBody] = useState("");
+  const [decision, setDecision] = useState("");
   const [author, setAuthor] = useState("");
   const [busy, setBusy] = useState(false);
   const path = `/api/reviews/${id}`;
@@ -130,7 +131,7 @@ export function SharedReviewPage({ id, token }: { id: string; token: string }) {
     {!data && !error && <p role="status" className="text-xs">Opening review…</p>}
     {data && page && <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="grid content-start gap-3">
-        <Field label="Review page"><NativeSelect value={page.id} onChange={event => setPageId(event.target.value)}>
+        <Field label="Review page"><NativeSelect disabled={busy} value={page.id} onChange={event => { setPageId(event.target.value); setDecision(""); setBody(""); }}>
           {data.project.slides.map((item, index) => <option key={item.id} value={item.id}>{pageName(item, index)}</option>)}
         </NativeSelect></Field>
         <SlidePreview slide={page} assetsOverride={assets} className="h-[min(68vh,760px)] w-full border border-[var(--border-base)]" />
@@ -138,23 +139,27 @@ export function SharedReviewPage({ id, token }: { id: string; token: string }) {
       <section className="grid content-start gap-3 rounded-xl border border-[var(--border-base)] p-3">
         <h2 className="text-sm font-semibold">Page comments</h2>
         {data.comments.filter(note => note.pageId === page.id).map(note => <article key={note.id} className="grid gap-1 rounded border border-[var(--border-base)] p-2 text-xs">
-          <strong>{note.author}</strong><p className="whitespace-pre-wrap break-words">{note.body}</p>
+          <strong>{note.author}{note.decision === "approved" ? " · Approved this revision" : note.decision === "changes" ? " · Requested changes" : ""}</strong><p className="whitespace-pre-wrap break-words">{note.body}</p>
         </article>)}
         {data.canComment && <form className="grid gap-2" onSubmit={async event => {
           event.preventDefault();
-          if (!body.trim() || busy) return;
+          if ((!body.trim() && !decision) || busy) return;
           setBusy(true); setError("");
           try {
-            const note = await request<Note>(path + "/comments", token, { pageId: page.id, body, author });
+            const note = await request<Note>(path + "/comments", token, { pageId: page.id, body: body.trim() || (decision === "approved" ? "Approved" : "Changes requested"), author, decision });
             setData(previous => previous ? { ...previous, comments: [...previous.comments, note] } : previous);
             setBody("");
+            setDecision("");
           } catch (error) { setError(error instanceof Error ? error.message : "Comment could not be posted."); }
           finally { setBusy(false); }
         }}>
           <Field label="Your name"><Input value={author} maxLength={60} onChange={event => setAuthor(event.target.value)} /></Field>
+          <Field label="Feedback type"><NativeSelect value={decision} onChange={event => setDecision(event.target.value)}>
+            <option value="">Comment</option><option value="approved">Approve revision</option><option value="changes">Request changes</option>
+          </NativeSelect></Field>
           <Field label="Comment"><textarea className="rounded border border-[var(--border-base)] bg-[var(--bg-input)] p-2 text-xs"
             maxLength={2000} value={body} onChange={event => setBody(event.target.value)} /></Field>
-          <Button variant="accent" type="submit" disabled={!body.trim() || busy}>Post comment</Button>
+          <Button variant="accent" type="submit" disabled={(!body.trim() && !decision) || busy}>{decision ? "Submit decision" : "Post comment"}</Button>
         </form>}
       </section>
     </div>}

@@ -28,6 +28,8 @@ export async function exportMultiFormatQueue(
     if (final) finishArchive(new Blob(archiveChunks as BlobPart[], { type: "application/zip" }));
   });
   let clamped = false;
+  const publishing = slides.map((slide, index) => ({ order: index + 1, page: slide.name || `Page ${index + 1}`,
+    caption: slide.publishingCaption ?? "", altText: slide.altText ?? "", files: [] as string[] }));
 
   try {
     for (let formatIndex = 0; formatIndex < formats.length; formatIndex += 1) {
@@ -41,7 +43,16 @@ export async function exportMultiFormatQueue(
         },
         format,
         async (blob, index) => {
-          const entry = new ZipPassThrough(`${extension}/${profile ? slugify(profile.filename) + "-" : ""}${String(index + 1).padStart(2, "0")}.${extension}`);
+          const number = String(index + 1).padStart(2, "0");
+          const pattern = profile?.filename || "";
+          const base = /\{(?:page|index)\}/.test(pattern)
+            ? slugify(pattern.replaceAll("{page}", publishing[index].page).replaceAll("{index}", number))
+            : (profile ? slugify(pattern) + "-" : "") + number;
+          let path = `${extension}/${base}.${extension}`;
+          let suffix = 2;
+          while (publishing.some(item => item.files.includes(path))) path = `${extension}/${base}-${suffix++}.${extension}`;
+          publishing[index].files.push(path);
+          const entry = new ZipPassThrough(path);
           archive.add(entry);
           entry.push(new Uint8Array(await blob.arrayBuffer()), true);
           onProgress?.(formatIndex * slides.length + index + 1, total, `${extension.toUpperCase()} · slide ${index + 1} of ${slides.length}`);
@@ -51,6 +62,9 @@ export async function exportMultiFormatQueue(
       clamped ||= result.clamped;
     }
 
+    const manifest = new ZipPassThrough("publishing.json");
+    archive.add(manifest);
+    manifest.push(strToU8(JSON.stringify(publishing, null, 2)), true);
     const readme = new ZipPassThrough("README.txt");
     archive.add(readme);
     readme.push(strToU8(`CardCraft export queue\nFormats: ${formats.map((format) => format === "image/webp" ? "WebP" : "PNG").join(", ")}\nSlides: ${slides.length}\nScale: ${multiplier}x`), true);

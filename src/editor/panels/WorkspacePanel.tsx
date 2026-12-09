@@ -14,7 +14,7 @@ import { SlidePreview } from "./SlidePreview";
 import { Fragment, useEffect, useState, useRef } from "react";
 import type { Slide } from "../../model/types";
 
-export function FigmaLeftSidebar({ onOpenPage, active }: { onOpenPage: () => void; active: boolean }) {
+export function FigmaLeftSidebar({ onOpenPage, active, onExportSection }: { onExportSection: (name: string) => void; onOpenPage: () => void; active: boolean }) {
   const [query, setQuery] = useState("");
   const [pagesCollapsed, setPagesCollapsed] = useState(false);
   const [layersCollapsed, setLayersCollapsed] = useState(false);
@@ -80,7 +80,7 @@ export function FigmaLeftSidebar({ onOpenPage, active }: { onOpenPage: () => voi
           </button>
           <PagesHeaderActions onOpenPage={onOpenPage} />
         </div>
-        <div hidden={pagesCollapsed}><PagesList onOpenPage={onOpenPage} /></div>
+        <div hidden={pagesCollapsed}><PagesList onExportSection={onExportSection} onOpenPage={onOpenPage} /></div>
       </section>
       <section>
         <div className="flex items-center px-3 py-2">
@@ -112,9 +112,10 @@ function PagesHeaderActions({ onOpenPage }: { onOpenPage: () => void }) {
   );
 }
 
-function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
+function PagesList({ onOpenPage, onExportSection }: { onExportSection: (name: string) => void; onOpenPage: () => void }) {
   const slides = useEditorStore((state) => state.project.slides);
   const deleted = useEditorStore(state => state.project.deletedPages);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
   const [showDeleted, setShowDeleted] = useState(false);
   const [lastDeleted, setLastDeleted] = useState<string>();
   const [edit, setEdit] = useState<{ id: string; kind: "name" | "section" }>();
@@ -155,8 +156,19 @@ function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
               return (
                 <Fragment key={slide.id}>
                 {(slide.section || index > 0) && slide.section !== slides[index - 1]?.section &&
-                  <h3 className="mt-1 px-2.5 py-1 text-[10px] font-semibold text-[var(--text-muted)]">{slide.section ?? "Unsectioned"}</h3>}
-                <SortablePageItem
+                  <div className="flex items-center justify-between px-2"><h3 className="min-w-0 truncate text-xs">
+                  {slide.section ? <button aria-expanded={!collapsed.includes(slide.section)} onClick={() => setCollapsed(old => old.includes(slide.section!) ? old.filter(name => name !== slide.section) : [...old, slide.section!])}>{slide.section}<span aria-hidden="true" className="ml-2 opacity-60">{slides.filter(page => page.section === slide.section).length}</span></button> : "Unsectioned"}</h3>
+                  {slide.section && <Menu.Root><Menu.Trigger aria-label={`Actions for section ${slide.section}`}><MoreHorizontal size={15}/></Menu.Trigger><Menu.Portal><Menu.Content className="workspace-actions-menu">{(["duplicate", "up", "down"] as const).map(action => <Menu.Item key={action}
+                              disabled={(action === "duplicate" && slides.length + slides.filter(page => page.section === slide.section).length > MAX_PROJECT_PAGES)
+                                || (action === "up" && slides[0].section === slide.section)
+                                || (action === "down" && slides.at(-1)?.section === slide.section)}
+                              onSelect={() => useEditorStore.getState().arrangePageSection(slide.section!, action)}>
+                              {action === "duplicate" ? "Duplicate section" : `Move section ${action}`}
+                            </Menu.Item>)}
+                          
+                    <Menu.Item onSelect={() => onExportSection(slide.section!)}>Export section…</Menu.Item>
+                  </Menu.Content></Menu.Portal></Menu.Root>}</div>}
+                {(!slide.section || !collapsed.includes(slide.section)) && <SortablePageItem
                   slide={slide}
                   title={title}
                   isSelected={isSelected}
@@ -172,20 +184,11 @@ function PagesList({ onOpenPage }: { onOpenPage: () => void }) {
                         <Menu.Item disabled={index === 0} onSelect={() => reorderSlides(index, index - 1)}>Move page up</Menu.Item>
                         <Menu.Item disabled={index === slides.length - 1} onSelect={() => reorderSlides(index, index + 1)}>Move page down</Menu.Item>
                         <Menu.Item disabled={slides.length <= 1} onSelect={() => remove(slide.id)}>Delete page</Menu.Item>
-                        {slide.section && <Menu.Sub>
-                          <Menu.SubTrigger>Carousel section</Menu.SubTrigger>
-                          <Menu.Portal><Menu.SubContent className="workspace-actions-menu" sideOffset={4}>
-                            {(["duplicate", "up", "down"] as const).map(action => <Menu.Item key={action}
-                              disabled={action === "duplicate" && slides.length + slides.filter(page => page.section === slide.section).length > MAX_PROJECT_PAGES}
-                              onSelect={() => useEditorStore.getState().arrangePageSection(slide.section!, action)}>
-                              {action === "duplicate" ? "Duplicate section" : `Move section ${action}`}
-                            </Menu.Item>)}
-                          </Menu.SubContent></Menu.Portal>
-                        </Menu.Sub>}
+
                       </Menu.Content>
                     </Menu.Portal>
                   </Menu.Root>}
-                />
+                />}
                 </Fragment>
               );
             })}

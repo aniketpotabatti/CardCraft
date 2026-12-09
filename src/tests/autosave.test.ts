@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { setMany } from "idb-keyval";
+import { saveProject } from "../lib/idb";
 import { useEditorStore } from "../model/store";
 
-vi.mock("idb-keyval", async (load) => ({
-  ...await load<typeof import("idb-keyval")>(),
-  setMany: vi.fn().mockResolvedValue(undefined),
+vi.mock("../lib/idb", async (load) => ({
+  ...await load<typeof import("../lib/idb")>(),
+  saveProject: vi.fn().mockResolvedValue(undefined),
 }));
 
 it("writes the pending edit and the newly active project together on switch", async () => {
@@ -18,12 +18,8 @@ it("writes the pending edit and the newly active project together on switch", as
     initial.replaceProject({ ...outgoing, id: "second-project", name: "Second project" });
     const incoming = useEditorStore.getState().project;
     await vi.advanceTimersByTimeAsync(401);
-    expect(setMany).toHaveBeenCalledTimes(1);
-    expect(setMany).toHaveBeenCalledWith(expect.arrayContaining([
-      ["card-studio:project:" + outgoing.id, outgoing],
-      ["card-studio:project:" + incoming.id, incoming],
-      ["card-studio:current-project", incoming.id],
-    ]));
+    expect(saveProject).toHaveBeenCalledTimes(1);
+    expect(saveProject).toHaveBeenCalledWith(incoming, outgoing);
   } finally {
     useEditorStore.setState(initial);
     vi.unstubAllGlobals();
