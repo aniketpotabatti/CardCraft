@@ -286,6 +286,7 @@ export function duplicateSlide(slide: Slide): Slide {
   const ids = new Map(slide.layers.map(layer => [layer.id, nanoid()]));
   return {
     ...slide,
+    reviewDecision: undefined,
     id: nanoid(),
     watermark: { ...slide.watermark },
     background: { ...slide.background },

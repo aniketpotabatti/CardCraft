@@ -17,7 +17,7 @@ export function resizePageCopies(source: Slide, formats: AspectId[]) {
   });
 }
 
-export function parseCsv(input: string) {
+export function parseCsv(input: string, reportRow?: (number: number, message: string) => void) {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false, endedQuote = false;
   const source = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -42,9 +42,16 @@ export function parseCsv(input: string) {
   const [first, ...records] = rows;
   if (!first || !records.length) throw new Error("Provide a header and at least one data row.");
   const columns = first.map(column => column.trim());
-  if (columns.some(column => !column) || new Set(columns).size !== columns.length ||
-    records.some(record => record.length !== columns.length)) throw new Error("Use unique headers and the same number of columns on every row.");
-  return records.map(record => new Map(columns.map((column, index) => [column, record[index]])));
+  if (columns.some(column => !column) || new Set(columns).size !== columns.length) throw new Error("Give every column a unique header.");
+  return records.map((record, index) => {
+    if (record.length !== columns.length) {
+      const message = `Expected ${columns.length} columns and found ${record.length}.`;
+      if (!reportRow) throw new Error(`Row ${index + 2}: ${message}`);
+      reportRow(index + 2, message);
+      return null;
+    }
+    return new Map(columns.map((column, position) => [column, record[position]]));
+  });
 }
 
 export function csvBindings(source: Slide) {

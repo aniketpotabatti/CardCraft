@@ -391,7 +391,7 @@ export const useEditorStore = create<Store>()(
             // Isolate storage reads so one rejected store does not discard the
             // saved project or keep the application behind its loading screen.
             const reads = await Promise.allSettled([
-              withTimeout(loadProject(), HYDRATE_TIMEOUT_MS),
+              loadProject(),
               withTimeout(loadAllAssets(), HYDRATE_TIMEOUT_MS),
               withTimeout(loadAllAssetMetadata(), HYDRATE_TIMEOUT_MS),
               withTimeout(loadBrandKits(), HYDRATE_TIMEOUT_MS),
@@ -400,7 +400,7 @@ export const useEditorStore = create<Store>()(
             const projectResult = projectRead.status === "fulfilled" ? projectRead.value : undefined;
             const assetResult = assetRead.status === "fulfilled" ? assetRead.value : undefined;
             const brandResult = brandRead.status === "fulfilled" ? brandRead.value : undefined;
-            const savedCandidate = projectResult?.value;
+            const savedCandidate = projectResult;
             const saved = isProjectDocument(savedCandidate) ? savedCandidate : undefined;
             invalidSavedProject = savedCandidate !== undefined && !saved;
             const blobs = assetResult?.value ?? {};
@@ -436,7 +436,7 @@ export const useEditorStore = create<Store>()(
 
             if (reads.some((read) => read.status === "rejected")) {
               warning = "Some local data could not be loaded. The editor is ready; check browser storage permissions.";
-            } else if ([projectResult, assetResult, brandResult].some((result) => result?.timedOut)) {
+            } else if ([assetResult, brandResult].some((result) => result?.timedOut)) {
               warning = "Some local storage reads timed out. The editor is ready; any available saved data was restored.";
             } else if (invalidSavedProject) {
               warning = "The saved project is invalid. A blank project has opened so you can continue editing.";
@@ -738,17 +738,13 @@ export const useEditorStore = create<Store>()(
           return { project: syncCounters({ ...state.project, slides, updatedAt: Date.now() }) };
         }),
 
-      updateSlide: (patch) =>
-        set((state) => ({
-          ...(Object.keys(patch).every(key => ["publishingCaption", "altText", "reviewDecision"].includes(key)) ? {
-            project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(slide =>
-              slide.id === state.selectedSlideId ? { ...slide, ...patch } : slide) },
-          } : {
-          project: patchActiveSlide(state.project, state.selectedSlideId, (slide) =>
-            reflowSlots({ ...slide, ...patch }),
-          ),
-          }),
-        })),
+      updateSlide: (patch) => set(state => {
+        if (Object.keys(patch).every(key => ["publishingCaption", "altText", "reviewDecision"].includes(key))) {
+          const slides = state.project.slides.map(slide => slide.id === state.selectedSlideId ? { ...slide, ...patch } : slide);
+          return { project: { ...state.project, updatedAt: Date.now(), slides } };
+        }
+        return { project: patchActiveSlide(state.project, state.selectedSlideId, slide => reflowSlots({ ...slide, ...patch })) };
+      }),
 
       setAspect: (aspect) =>
         set((state) => ({
@@ -1373,7 +1369,8 @@ useEditorStore.subscribe((state, prev) => {
   const projectToSave = state.project;
   const switched = projectToSave.id !== prev.project.id;
   const persistRevision = () => {
-    void saveProject(projectToSave, switched ? prev.project : undefined).then(() => {
+    // The untouched startup placeholder has no user edits to preserve on a late restore.
+    void saveProject(projectToSave, switched && prev.project !== initial ? prev.project : undefined).then(() => {
       if (useEditorStore.getState().project === projectToSave) useEditorStore.setState({ saveStatus: "saved" });
     }).catch((error) => {
       console.error("Could not save the project", error);

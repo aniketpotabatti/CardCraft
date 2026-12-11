@@ -1178,6 +1178,12 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
             {!hideUi && (
               <Transformer
                 ref={trRef}
+                borderStroke="#0c8ce9"
+                anchorStroke="#0c8ce9"
+                anchorFill="#ffffff"
+                anchorSize={8}
+                anchorCornerRadius={1}
+                anchorStrokeWidth={1.5}
                 rotateEnabled
                 onTransformEnd={onTransformerEnd}
                 enabledAnchors={["middle-left", "middle-right", "top-left", "top-right", "bottom-left", "bottom-right"]}
@@ -1265,7 +1271,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
           {Math.round(guide.distance * 10) / 10} px
         </span>
       </div>)}
-      {marquee && <div aria-label="Selection rectangle" className="pointer-events-none absolute z-20 border border-sky-400 bg-sky-500/15"
+      {marquee && <div aria-label="Selection rectangle" className="pointer-events-none absolute z-20 border border-[#0c8ce9] bg-[#0c8ce9]/10"
         style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
       {editingLayer && (
         <TextEditor

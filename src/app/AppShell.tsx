@@ -764,8 +764,7 @@ export function AppShell() {
       console.error("Studio startup watchdog opened the editor after hydration failed to finish.");
       useEditorStore.setState({
         hydrated: true,
-        hydrationAbandoned: true,
-        hydrationWarning: "Local storage did not respond during startup. The editor opened with a new project.",
+        hydrationWarning: "Local storage is slow. Your saved project will open when it is ready unless you start editing.",
       });
     }, 7000);
     return () => window.clearTimeout(watchdog);
@@ -1237,7 +1236,7 @@ export function AppShell() {
               </>
             )}
           </div>
-          {preview && <div className="flex h-11 shrink-0 items-center justify-center gap-2 border-t border-[var(--border-base)] bg-[var(--bg-surface)] px-2">
+          {preview && <div role="group" aria-label="Presentation navigation" className="mx-auto mb-2 flex h-10 max-w-full shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface)] px-2 shadow-sm">
             {previewMessage && <span role="status" className="absolute bottom-12 right-2 z-20 max-w-[80%] rounded-md bg-[var(--bg-surface)] p-2 text-xs shadow-lg">{previewMessage}</span>}
             <Button variant="ghost" className="w-8 px-0" onClick={() => navigatePreview(-1)} disabled={previewPage <= 0} aria-label="Previous page"><ChevronLeft size={16} /></Button>
             <select aria-label="Jump to preview page" className="w-44 max-w-[35vw] truncate rounded-md border border-[var(--border-base)] bg-[var(--bg-input)] px-2 py-1 text-xs"
@@ -1247,7 +1246,7 @@ export function AppShell() {
               }}>
               {project.slides.map((page, index) => <option key={page.id} value={page.id}>{pageName(page, index)}</option>)}
             </select>
-            <span className="text-xs tabular-nums text-[var(--text-muted)]">{previewPage + 1} of {project.slides.length}</span>
+            <output aria-label="Presentation page position" className="whitespace-nowrap px-1 text-xs tabular-nums text-[var(--text-muted)]">{previewPage + 1} of {project.slides.length}</output>
             <Button variant="ghost" className="w-8 px-0" onClick={() => navigatePreview(1)} disabled={previewPage >= project.slides.length - 1} aria-label="Next page"><ChevronRight size={16} /></Button>
             <Button variant="ghost" className="px-2" disabled={project.slides.length < 2} aria-pressed={previewPlaying}
               onClick={() => setPreviewPlaying(value => !value)}>{previewPlaying ? "Pause" : "Autoplay"}</Button>

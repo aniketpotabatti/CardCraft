@@ -29,7 +29,12 @@ export default defineConfig(({ mode }) => {
   const reviewEnvironment = loadEnv(mode, process.cwd(), "CARDCRAFT_REVIEW_");
   const reviewDirectory = resolve(reviewEnvironment.CARDCRAFT_REVIEW_DIR || ".cardcraft-reviews").replaceAll("\\", "/");
   return {
+  ...(mode === "e2e" ? {
+    cacheDir: "node_modules/.vite-e2e",
+    optimizeDeps: { entries: ["index.html", "src/**/*.{ts,tsx}", "!src/tests/**"] },
+  } : {}),
   server: {
+    ...(mode === "e2e" ? { hmr: false, watch: null } : {}),
     fs: { deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.cardcraft-reviews/**", `${reviewDirectory}/**`] },
   },
   plugins: [

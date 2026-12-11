@@ -1,14 +1,25 @@
 import { useEffect, useState } from "react";
 import { projectAssetIds } from "../../lib/idb";
+import { assetSource } from "../../lib/asset-source";
 import type { Project } from "../../model/types";
 import { SlidePreview } from "./SlidePreview";
 
 export function BackupPreview({ project, blobs }: { project: Project; blobs: Record<string, Blob> }) {
   const [assets, setAssets] = useState<Record<string, { url: string }>>({});
   useEffect(() => {
-    const urls = Object.fromEntries(Object.entries(blobs).map(([id, blob]) => [id, { url: URL.createObjectURL(blob) }]));
-    setAssets(urls);
-    return () => Object.values(urls).forEach(asset => URL.revokeObjectURL(asset.url));
+    let active = true;
+    const owned = new Set<string>();
+    void Promise.all(Object.entries(blobs).map(async ([id, blob]) => {
+      try {
+        const source = await assetSource(blob);
+        if (source.url.startsWith("blob:")) {
+          if (!active) URL.revokeObjectURL(source.url);
+          else owned.add(source.url);
+        }
+        return [[id, source] as const];
+      } catch { return []; }
+    })).then(entries => { if (active) setAssets(Object.fromEntries(entries.flat())); });
+    return () => { active = false; owned.forEach(url => URL.revokeObjectURL(url)); };
   }, [blobs]);
   const missing = projectAssetIds(project).filter(id => !blobs[id]);
   return <>

@@ -659,7 +659,7 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
   };
 
   return (
-    <div className="relative flex h-full flex-col gap-6 overflow-y-auto text-[var(--text-secondary)]">
+    <div className="relative flex h-full flex-col gap-3 overflow-y-auto text-[var(--text-secondary)]">
       {/* Inspector Top Selection Header */}
       <div className="sticky top-0 z-20 flex min-h-10 shrink-0 items-center gap-1 bg-[var(--bg-surface)] border-b border-[var(--border-base)] px-3">
         <div className="min-w-0 flex-1 truncate text-xs font-semibold" aria-label="Current selection">
@@ -674,6 +674,9 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
               })() : "Page"}
           </div>
         </div>
+        {isMultiSelect && <Button variant="ghost" className="h-7 px-2 text-xs" aria-label="Group selection"
+          disabled={!groupableLayers(slide.layers, layers.map(item => item.id)).length}
+          onClick={() => groupLayers(layers.map(item => item.id))}>Group</Button>}
         {layer && (
           <div className="flex items-center gap-1">
             {isGroup(layer) && <Button variant="ghost" className="h-7 px-1.5 text-[10px]" disabled={layer.locked} onClick={() => ungroupLayers([layer.id])}>Ungroup</Button>}
@@ -1141,9 +1144,6 @@ export function Inspector({ onBeforeExport, onOpenAssistant }: { onBeforeExport?
 
               {/* Group / Ungroup */}
               <div className="grid grid-cols-2 gap-1.5 pt-1">
-                <Button variant="default" className="justify-center h-8 text-xs" disabled={!groupableLayers(slide.layers, layers.map(item => item.id)).length} onClick={() => groupLayers(layers.map((item) => item.id))}>
-                  Group selection
-                </Button>
                 {maskCandidate(slide.layers, layers.map(item => item.id)) && <Button className="h-8 text-xs"
                   onClick={() => useEditorStore.getState().maskLayers(layers.map(item => item.id))}>Use bottom shape as mask</Button>}
                 {booleanOperands(slide.layers, layers.map(item => item.id)).length > 0 && <div className="col-span-full grid grid-cols-2 gap-1">

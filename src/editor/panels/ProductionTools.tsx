@@ -80,11 +80,12 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
       const remaining = MAX_PROJECT_PAGES - project.slides.length;
       const names = new Map(Object.entries(assets).flatMap(([id, asset]) => asset.name && !asset.isFont
         ? [[asset.name.trim().toLowerCase(), id] as const] : []));
-      const rows = mode === "csv" ? parseCsv(csv) : [];
-      const bindings = csvBindings(page);
       const problems: string[] = [];
+      const rows = mode === "csv" ? parseCsv(csv, (number, message) => problems.push(`Row ${number}: ${message}`)) : [];
+      const bindings = csvBindings(page);
       let validRows = 0;
       const copies = mode === "resize" ? resizePageCopies(page, formats) : rows.flatMap((row, index) => {
+        if (!row) return [];
         try {
           const missing = bindings.find(binding => !row.get(binding.column)?.trim());
           if (missing) throw new Error("Missing value for " + missing.column);
