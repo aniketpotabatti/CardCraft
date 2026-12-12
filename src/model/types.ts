@@ -149,7 +149,21 @@ export interface LayerAutoSizing {
   height?: "fixed" | "fill";
 }
 
+export type TextFormat = { color?: string; fontSize?: number; fontWeight?: number; highlight?: string };
+export type TextSpan = TextFormat & { start: number; end: number };
+export type TypographyStyle = Pick<TextLayer, "fontFamily" | "fontSize" | "fontWeight" | "lineHeight" | "letterSpacing" | "italic">;
+export type GlyphCommand = { op: "M" | "L" | "Q" | "C" | "Z"; coords: number[] };
+
 export interface TextLayer extends LayerShadow {
+  spans?: TextSpan[];
+  styleName?: string;
+  list?: "bullet" | "number";
+  paragraphGap?: number;
+  indent?: number;
+  fitHeight?: number;
+  curve?: number;
+  textPath?: string;
+  highlight?: string;
   contentLink?: string;
   additionalFills?: AdditionalFill[];
   autoSizing?: LayerAutoSizing;
@@ -187,6 +201,7 @@ export interface TextLayer extends LayerShadow {
 }
 
 export interface ImageLayer extends LayerShadow {
+  adjustments?: Paint["adjustments"];
   contentLink?: string;
   autoSizing?: LayerAutoSizing;
   constraints?: LayerConstraints;
@@ -263,6 +278,7 @@ export interface ShapeLayer extends LayerShadow {
   isFrame?: boolean;
   isGroup?: boolean;
   isMask?: boolean;
+  glyphs?: GlyphCommand[];
   compoundPath?: [number, number][][][];
   componentLink?: { id: string; variantId: string };
   clipContent?: boolean;
@@ -326,6 +342,7 @@ export interface BrandKit {
 }
 
 export interface Slide extends LayerShadow {
+  rulerGuides?: { axis: 'x' | 'y'; position: number }[];
   publishingCaption?: string;
   altText?: string;
   reviewDecision?: { status: "approved" | "changes"; revision: string; snapshotId?: string };
@@ -370,6 +387,7 @@ export interface Project {
   deletedPages?: { page: Slide; index: number; deletedAt: number }[];
   variableMode?: "default" | "alternate";
   variables?: DesignVariable[];
+  typography?: { name: string; style: TypographyStyle }[];
   components?: LinkedComponent[];
   fonts?: { family: string; assetId: string }[];
   id: string;

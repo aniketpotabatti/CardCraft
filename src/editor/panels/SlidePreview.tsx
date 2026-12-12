@@ -1,3 +1,4 @@
+import { layoutText, styled } from "../../model/typography";
 import { hasShadow } from "../../model/types";
 import { vectorPath } from "../../model/drawing";
 import { frameAncestors, frameTransform, isFrame, orderedLayers } from "../../model/frames";
@@ -77,6 +78,17 @@ function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; as
       </g>
     );
   }
+  if (styled(layer)) return <g transform={transform} opacity={layer.opacity}>
+    <g transform={`translate(${layer.x} ${layer.y}) rotate(${layer.rotation})`}>
+      {layoutText(layer).runs.map((run,index) => <g key={index} transform={`translate(${run.x} ${run.y}) rotate(${run.angle*180/Math.PI})`}>
+        {run.highlight && <rect y={-run.size*.86} width={run.width} height={run.size*1.1} fill={run.highlight}/>}
+        <text xmlSpace="preserve" fill={run.color ?? layer.color} fillOpacity={layer.fillVisible === false ? 0 : layer.fillOpacity}
+          stroke={layer.strokeVisible === false ? undefined : layer.stroke} strokeWidth={layer.strokeWidth}
+          fontSize={run.size} fontFamily={layer.fontFamily} fontWeight={run.weight}
+          fontStyle={layer.italic ? "italic" : undefined} letterSpacing={layer.letterSpacing}>{run.text}</text>
+      </g>)}
+    </g>
+  </g>;
   const lines = textLines(layer, slide.width);
   const fontSize = Math.max(14, layer.fontSize);
   const lineStep = fontSize * layer.lineHeight;

@@ -1,6 +1,7 @@
+import { ProjectDashboard } from "./ProjectDashboard";
 import { isInk, type Ink } from "../model/drawing";
 import type { StrokeStyle } from "../editor/canvas/DrawingSurface";
-import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Minus, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Trash2, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Minus, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Undo2, X } from "lucide-react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
@@ -21,7 +22,7 @@ import { ingestImage, ingestVideo } from "../lib/image-ingest";
 import { downloadBlob, slugify } from "../lib/download";
 import { captureProjectAssets, deleteStoredProject, readStoredProject, type SaveConflict, loadAsset, loadProjects, projectAssetIds, saveProject, saveSnapshot } from "../lib/idb";
 import { assetSource } from "../lib/asset-source";
-import { createProject } from "../model/document";
+
 import type { Project, PrototypeTransition } from "../model/types";
 import { activeSlide, useEditorStore } from "../model/store";
 import { Button, Input, Modal } from "./ui";
@@ -189,6 +190,7 @@ export function AppShell() {
     useEditorStore.getState().setCleanView(false);
   };
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [canvasColor, setCanvasColor] = useState(() => readStoredValue("cardcraft:canvas-color") ?? "");
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [savedProjects, setSavedProjects] = useState<Project[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
@@ -352,7 +354,7 @@ export function AppShell() {
     { id: "publish-review", label: "Publish a review", group: "Project", run: () => setPublishReviewOpen(true) },
     { id: "board", label: boardMode ? "Return to page editor" : "Open infinite canvas", group: "View", run: () => setBoardMode((value) => !value) },
     { id: "focus-mode", label: focusMode ? "Exit distraction-free canvas" : "Collapse panels for focus", group: "View", run: () => setFocusMode((value) => !value) },
-    { id: "fit", label: "Fit page to workspace", group: "View", run: () => setZoom(1) },
+    { id: "fit", label: "Fit page to workspace", group: "View", run: () => window.dispatchEvent(new Event("cardcraft:fit")) },
     { id: "safe-guides", label: "Toggle safe area guides", group: "View", run: toggleSafeGuides },
     { id: "toggle-left", label: leftPanelOpen ? "Collapse workspace panel" : "Expand workspace panel", group: "View", run: () => setLeftPanelOpen(!leftPanelOpen) },
     { id: "toggle-right", label: rightPanelOpen ? "Collapse Inspector panel" : "Expand Inspector panel", group: "View", run: () => setRightPanelOpen(!rightPanelOpen) },
@@ -542,7 +544,7 @@ export function AppShell() {
 
   const activePanelTitle = WORKSPACE_TOOLS.find((tool) => tool.id === activeLeftPanel)?.label ?? "File";
 
-  const exportProjectJson = async () => {
+  const exportProjectJson = async (project: Project) => {
     const assetBlobs: Record<string, string> = {};
     let encodedBytes = 0;
     try {
@@ -706,6 +708,13 @@ export function AppShell() {
     }
   };
 
+  useEffect(() => {
+    if (hydrated && readStoredValue("cardcraft:home") === "true") {
+      setProjectsOpen(true);
+      void refreshProjects();
+    }
+  }, [hydrated]);
+
   const openSavedProject = async (savedProject: Project) => {
     try {
       await saveProject(project);
@@ -728,10 +737,10 @@ export function AppShell() {
     }
   };
 
-  const startNewProject = async () => {
+  const startNewProject = async (newProject: Project) => {
     try {
       await saveProject(project);
-      const newProject = createProject();
+
       await saveProject(newProject);
       replaceProject(newProject);
       setProjectsOpen(false);
@@ -838,32 +847,10 @@ export function AppShell() {
       {publishReviewOpen && <PublishReview close={() => setPublishReviewOpen(false)} />}
       <HistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} />
       <Modal open={projectsOpen} onOpenChange={setProjectsOpen} title="Your projects">
-        <div className="grid max-w-2xl gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-[var(--text-muted)]">Projects are saved locally in this browser.</p>
-            <Button variant="accent" onClick={() => void startNewProject()}><Plus className="size-3.5" /> New project</Button>
-          </div>
-          {projectsError && <p role="alert" className="rounded-md bg-rose-500/10 p-2 text-xs text-rose-700 dark:text-rose-300">{projectsError}</p>}
-          {projectsLoading ? <p className="py-8 text-center text-xs text-[var(--text-muted)]">Loading projects…</p> : savedProjects.length === 0 ? (
-            <p className="rounded-lg border border-[var(--border-base)] p-5 text-center text-xs text-[var(--text-muted)]">No saved projects yet. Your current project will appear after its next save.</p>
-          ) : (
-            <div className="grid max-h-[55vh] gap-2 overflow-auto">
-              {savedProjects.map((savedProject) => (
-                <div key={savedProject.id} className="flex items-center gap-3 rounded-lg border border-[var(--border-base)] p-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-main)]">
-                      <span className="truncate">{savedProject.name}</span>
-                      {savedProject.id === project.id && <span className="shrink-0 rounded bg-sky-500/10 px-1.5 py-0.5 text-[9px] text-sky-600 dark:text-sky-300">Open</span>}
-                    </div>
-                    <div className="mt-1 text-[10px] text-[var(--text-muted)]">{savedProject.slides.length} slides · edited {new Date(savedProject.updatedAt).toLocaleString()}</div>
-                  </div>
-                  <Button disabled={savedProject.id === project.id} onClick={() => void openSavedProject(savedProject)}>Open</Button>
-                  <Button variant="danger" disabled={savedProject.id === project.id} title="Delete saved project" aria-label={`Delete ${savedProject.name}`} onClick={() => void removeSavedProject(savedProject)}><Trash2 className="size-3.5" /></Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <ProjectDashboard current={project} projects={savedProjects} loading={projectsLoading}
+          error={projectsError} open={openSavedProject} create={startNewProject} remove={removeSavedProject}
+          close={() => setProjectsOpen(false)} backup={exportProjectJson}
+          upload={() => { setProjectsOpen(false); importProjectJson(); }} />
       </Modal>
       <Modal open={!!pendingImport} onOpenChange={(open) => { if (!open && !importing) setPendingImport(null); }} title="Import project">
         {pendingImport && <div className="grid max-w-xl gap-4 text-sm">
@@ -912,7 +899,7 @@ export function AppShell() {
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => setFocusMode((value) => !value)} title="Toggle distraction-free canvas (Ctrl/⌘+Shift+\\)" aria-label={focusMode ? "Exit distraction-free canvas" : "Enter distraction-free canvas"}>{focusMode ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}</Button>
           <ShareMenu onExport={() => { setExportSection(undefined); setProductionTool("export"); }}
             onBeforeExport={prepareCanvasForExport}
-            onSaveFile={exportProjectJson}
+            onSaveFile={() => exportProjectJson(project)}
             onImportFile={importProjectJson}
             onPublishReview={() => setPublishReviewOpen(true)}
             onOpenCollaboration={() => {
@@ -1095,7 +1082,7 @@ export function AppShell() {
                 navigatePreview(dx < 0 ? 1 : -1);
               }
             }}>
-            <div className="h-full w-full overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)]/35 shadow-2xl backdrop-blur-xs">
+            <div style={{backgroundColor: preview ? undefined : canvasColor}} className="h-full w-full overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)]/35 shadow-2xl backdrop-blur-xs">
               {boardMode && !preview ? (
                 <BoardView memory={boardPan} zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
               ) : (
@@ -1219,13 +1206,7 @@ export function AppShell() {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        setZoom(
-                          boardMode
-                            ? Math.min(1, Math.sqrt(4 / project.slides.length))
-                            : 1
-                        )
-                      }
+                      onClick={() => window.dispatchEvent(new Event("cardcraft:fit"))}
                       title={boardMode ? "Fit board" : "Fit page"}
                       className="h-8 rounded-lg px-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-main)]"
                     >
@@ -1401,7 +1382,10 @@ export function AppShell() {
               </div>
               <div className="min-h-0 flex-1">
                 {rightPanelTab === "design" ? (
-                  <Inspector onBeforeExport={prepareCanvasForExport} onOpenAssistant={() => openWorkspacePanel("assistant")} />
+                  <Inspector canvasColor={canvasColor} setCanvasColor={color => {
+                    setCanvasColor(color);
+                    writeStoredValue("cardcraft:canvas-color", color);
+                  }} onBeforeExport={prepareCanvasForExport} onOpenAssistant={() => openWorkspacePanel("assistant")} />
                 ) : rightPanelTab === "prototype" ? (
                   <PrototypeInspector onPreview={() => startPresentation("device")} />
                 ) : rightPanelTab === "review" ? (

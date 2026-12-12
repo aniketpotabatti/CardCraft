@@ -30,8 +30,10 @@ export function drawingBounds(tool: DrawingTool, samples: Point[], constrain = f
   return { x, y, width, height, points: isOutline(tool) ? points.map(p => ({ x: (p.x - x) / width, y: (p.y - y) / height, ...(p.handleX !== undefined ? { handleX: p.handleX / width, handleY: (p.handleY ?? 0) / height } : {}) })) : undefined };
 }
 
-export function vectorPath(layer: Pick<ShapeLayer, "shape" | "width" | "height" | "points" | "strokeWidth" | "sides" | "compoundPath">) {
+export function vectorPath(layer: Pick<ShapeLayer, "shape" | "width" | "height" | "points" | "strokeWidth" | "sides" | "compoundPath" | "glyphs">) {
   const { width, height, shape } = layer;
+  if (layer.glyphs) return layer.glyphs.map(({op, coords}) =>
+    op + coords.map((coordinate, index) => coordinate * (index % 2 ? height : width)).join(" ")).join(" ");
   if (layer.compoundPath) return layer.compoundPath.map(polygon => polygon.map(ring =>
     ring.map(([x, y], index) => `${index ? "L" : "M"}${x * width} ${y * height}`).join(" ") + " Z",
   ).join(" ")).join(" ");

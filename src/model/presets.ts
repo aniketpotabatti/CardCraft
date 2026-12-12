@@ -20,6 +20,7 @@ export const DEFAULT_ASPECT: AspectId = "ig-portrait";
 
 export const FONTS = [
   { id: "Inter", label: "Inter" },
+  { id: "Inter Variable", label: "Inter Variable" },
   { id: "Playfair Display", label: "Playfair Display" },
   { id: "Source Serif 4", label: "Source Serif" },
   { id: "DM Sans", label: "DM Sans" },

@@ -1,3 +1,8 @@
+import { layoutText, styled } from "../../model/typography";
+import { adjustedImage } from "./paint-rendering";
+import { snap } from "../../model/snapping";
+import { Rulers } from "./Rulers";
+import { useViewport } from "./useViewport";
 import { replaceLayerImage } from "../../lib/replace-layer-image";
 import { bindEffectGroup } from "./effect-rendering";
 import type { Paint, ShapeLayer } from "../../model/types";
@@ -25,7 +30,7 @@ import { ContextMenu, type CanvasMenuAction } from "../overlays/ContextMenu";
 import { setStudioStage } from "./stage-ref";
 import { useHtmlImage } from "./use-html-image";
 
-const SNAP = 8;
+
 
 function hexToRgba(hex: string, alpha: number) {
   const raw = hex.replace("#", "");
@@ -96,6 +101,8 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
       if (e.code === "Space" && !isSpaceDown) {
         const target = e.target as HTMLElement | null;
         if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+        if (target?.closest("button,select,[role=dialog]") || e.defaultPrevented) return;
+        e.preventDefault();
         setIsSpaceDown(true);
       }
     };
@@ -106,9 +113,12 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
       }
     };
     window.addEventListener("keydown", onKeyDown);
+    const resetHand = () => { isDraggingPan.current = false; setIsSpaceDown(false); };
+    window.addEventListener("blur", resetHand);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", resetHand);
       window.removeEventListener("keyup", onKeyUp);
     };
   }, [isSpaceDown]);
@@ -229,6 +239,8 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   }, [stageW, stageH]);
 
   const hideUi = cleanView || exporting;
+  useViewport(wrapRef, setPan, undefined, presenting || exporting);
+  const [showRulers, setShowRulers] = useState(false);
   const selected = selectedLayers[0];
   const editingLayer = slide?.layers.find((layer) => layer.id === editingId && isTextLayer(layer)) as
     | TextLayer
@@ -345,16 +357,20 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
           node.x(start.x + snapped.x - layer.x);
           node.y(start.y + snapped.y - layer.y);
           setGuides(snapped.guides);
+          setSpacing(snapped.gaps.map(gap => ({
+            ...gap, x: offset.x + gap.x * scale, y: offset.y + gap.y * scale, length: gap.distance * scale,
+          })));
         }
       } else if (!snapToGrid) {
         setGuides({});
       }
     },
-    [slide, snapToGrid],
+    [slide, snapToGrid, offset.x, offset.y, scale],
   );
 
   const onLayerDragEnd = useCallback(() => {
     setGuides({});
+    setSpacing([]);
     const updates = Object.entries(dragStart.current).flatMap(([id, origin]) => {
       const node = boundNodes.current[id];
       const layer = slide?.layers.find(item => item.id === id);
@@ -407,12 +423,27 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   }, [slide, updateLayer]);
 
   const onWheel = (event: Konva.KonvaEventObject<WheelEvent>) => {
-    if (presenting || !selected || !isImageLayer(selected)) return;
+    if (!event.evt.altKey || event.evt.ctrlKey || event.evt.metaKey || presenting || !selected || !isImageLayer(selected)) return;
     event.evt.preventDefault();
     const currentCrop = selected.crop ?? { x: 0.5, y: 0.5, zoom: 1 };
     const next = Math.min(4, Math.max(1, currentCrop.zoom + (event.evt.deltaY > 0 ? -0.08 : 0.08)));
     updateLayer(selected.id, { crop: { ...currentCrop, zoom: next } });
   };
+
+  function layersAt(stage: Konva.Stage, point: { x: number; y: number }) {
+    return [...renderLayers].reverse().filter(layer => {
+      const node = boundNodes.current[layer.id];
+      if (!node?.isVisible() || locked(layer)) return false;
+      const inside = (node: Konva.Node) => {
+        const box = node.getClientRect({ relativeTo: stage, skipShadow: true });
+        return point.x >= box.x && point.y >= box.y && point.x <= box.x + box.width && point.y <= box.y + box.height;
+      };
+      return inside(node) && frameAncestors(layer, layersById).every(parent => {
+        const clip = boundNodes.current[parent.id];
+        return !parent.clipContent || Boolean(clip && inside(clip));
+      });
+    });
+  }
 
   const onContextMenu = (event: Konva.KonvaEventObject<MouseEvent>) => {
     event.evt.preventDefault();
@@ -442,18 +473,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     const stage = stageRef.current;
     const art = stage?.container().getBoundingClientRect();
     const point = art && { x: (event.evt.clientX - art.left) / scale, y: (event.evt.clientY - art.top) / scale };
-    const overlapping = point && stage && [...renderLayers].reverse().filter(layer => {
-      const node = boundNodes.current[layer.id];
-      if (!node?.isVisible() || locked(layer)) return false;
-      const inside = (node: Konva.Node) => {
-        const box = node.getClientRect({ relativeTo: stage, skipShadow: true });
-        return point.x >= box.x && point.y >= box.y && point.x <= box.x + box.width && point.y <= box.y + box.height;
-      };
-      return inside(node) && frameAncestors(layer, layersById).every(parent => {
-        const clip = boundNodes.current[parent.id];
-        return !parent.clipContent || Boolean(clip && inside(clip));
-      });
-    });
+    const overlapping = point && stage ? layersAt(stage, point) : [];
     setContextMenu({ x: event.evt.clientX, y: event.evt.clientY, ids, target: "layer", overlapping: overlapping || [] });
   };
 
@@ -605,7 +625,8 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     ? gradients.find(item => item.slot === paintFocus?.slot && item.paint.id === paintFocus?.paintId) : undefined) ?? gradients[0];
   const renderArtwork = (layer: CanvasLayer) => {
     const blend = layer.isolated || layer.effects?.some(effect => effect.visible && !effect.legacy) ? undefined : layer.blendMode;
-    const height = "height" in layer ? layer.height : layer.fontSize * layer.lineHeight;
+    const typography = layer.type === "text" && styled(layer) ? { layer, layout: layoutText(layer) } : undefined;
+    const height = "height" in layer ? layer.height : typography?.layout.height ?? layer.fontSize * layer.lineHeight;
     const centered = isShapeLayer(layer) && layer.shape === "ellipse";
     const area = { x: centered ? -layer.width / 2 : 0, y: centered ? -height / 2 : 0, width: layer.width, height };
     const fills = paintsFor(layer, "fills"), strokes = paintsFor(layer, "strokes");
@@ -615,7 +636,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     const vector = isShapeLayer(layer) && layer.strokeStyle
       ? { layer, preview: !hideUi && brushPreview?.layerId === layer.id ? brushPreview.brush : undefined }
       : undefined;
-    const sceneFunc = layer.fills || layer.strokes || vector ? paintScene(fills, strokes, area, paintMedia, patternSource, vector) : undefined;
+    const sceneFunc = layer.fills || layer.strokes || vector || typography ? paintScene(fills, strokes, area, paintMedia, patternSource, vector, typography) : undefined;
 
     const path = isShapeLayer(layer) ? vectorPath(layer) : undefined;
     const ShapeNode = path ? Path : Rect;
@@ -770,15 +791,16 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     return editingId === layer.id ? null : (
       <Group key={layer.id + (loadedProjectFonts.includes(layer.fontFamily) ? "-loaded-font" : "")} globalCompositeOperation={blend ?? "source-over"}>
       {(sceneFunc ? [] : layer.additionalFills ?? []).filter((paint) => paint.visible).map((paint) => (
-        <Text key={`${layer.id}-fill-${paint.id}`} x={layer.x + (layer.flipX ? layer.width : 0)} y={layer.y + (layer.flipY ? layer.fontSize * layer.lineHeight : 0)} scaleX={layer.flipX ? -1 : 1} scaleY={layer.flipY ? -1 : 1} width={layer.width} text={layer.uppercase ? layer.text.toUpperCase() : layer.text} fontFamily={layer.fontFamily} fontSize={layer.fontSize} fontStyle={`${layer.italic ? "italic " : ""}${layer.fontWeight}`} lineHeight={layer.lineHeight} letterSpacing={layer.letterSpacing} align={layer.align} fill={withAlpha(paint.color, paint.opacity)} opacity={layer.opacity} listening={false} />
+        <Text key={`${layer.id}-fill-${paint.id}`} x={layer.x + (layer.flipX ? layer.width : 0)} y={layer.y + (layer.flipY ? height : 0)} scaleX={layer.flipX ? -1 : 1} scaleY={layer.flipY ? -1 : 1} width={layer.width} text={layer.uppercase ? layer.text.toUpperCase() : layer.text} fontFamily={layer.fontFamily} fontSize={layer.fontSize} fontStyle={`${layer.italic ? "italic " : ""}${layer.fontWeight}`} lineHeight={layer.lineHeight} letterSpacing={layer.letterSpacing} align={layer.align} fill={withAlpha(paint.color, paint.opacity)} opacity={layer.opacity} listening={false} />
       ))}
       <Text
         id={layer.id}
         x={layer.x + (layer.flipX ? layer.width : 0)}
-        y={layer.y + (layer.flipY ? layer.fontSize * layer.lineHeight : 0)}
+        y={layer.y + (layer.flipY ? height : 0)}
         scaleX={layer.flipX ? -1 : 1}
         scaleY={layer.flipY ? -1 : 1}
         width={layer.width}
+        height={typography?.layout.height}
         text={layer.uppercase ? layer.text.toUpperCase() : layer.text}
         fontFamily={layer.fontFamily}
         fontSize={layer.fontSize}
@@ -910,6 +932,17 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         if ((e.target as HTMLElement).closest("button,input,textarea,[contenteditable=true]")) return;
         const stage = stageRef.current;
         const art = stage?.container().getBoundingClientRect();
+        if (e.altKey && stage && art) {
+          const choices = layersAt(stage, { x: (e.clientX - art.left) / scale, y: (e.clientY - art.top) / scale });
+          if (choices.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            const index = choices.findIndex(layer => selectedIds.has(layer.id));
+            selectCanvasLayer(choices[(index + 1) % choices.length].id, e.shiftKey, true);
+            wrapRef.current?.focus();
+            return;
+          }
+        }
         const hit = art && stage?.getIntersection({ x: e.clientX - art.left, y: e.clientY - art.top });
         if (hit && !hit.findAncestor(".page-background", true)) return;
         const rect = e.currentTarget.getBoundingClientRect();
@@ -939,7 +972,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
                 distance: vertical[1] - vertical[0], length: (vertical[1] - vertical[0]) * scale }] : []),
             ]);
           } else if (spacing.length) setSpacing([]);
-        } else if (spacing.length) setSpacing([]);
+        } else if (!e.buttons && spacing.length) setSpacing([]);
         if (isDraggingPan.current && e.currentTarget.hasPointerCapture(e.pointerId)) {
           setPan({
             x: e.clientX - panStart.current.x,
@@ -1082,7 +1115,6 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
                 <BackgroundImage slide={slide} url={assets[bg.assetId]?.url} scale={scale} onCrop={(crop) => updateSlide({ background: { ...bg, crop } })} />
               )}
               </Group>
-              {renderTree()}
 
 
               {!hideUi && !editingId && !slide.layers.some((layer) => isTextLayer(layer) && layer.visible !== false && layer.text.trim()) && (
@@ -1105,6 +1137,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
                   onTap={beginTextFromHint}
                 />
               )}
+              {renderTree()}
             </Group>
             {slide.watermark.enabled && customWatermark && (
               <Group x={wmBox.x} y={wmBox.y} opacity={slide.watermark.opacity} listening={false} name="creator-watermark">
@@ -1265,7 +1298,13 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         }
       }} />
       {replaceError && <div role="alert" className="absolute bottom-3 left-3 rounded bg-[var(--bg-surface)] p-2 text-xs">{replaceError}</div>}
-      {spacing.map(guide => <div key={String(guide.horizontal)} className="pointer-events-none absolute z-20 bg-pink-500"
+      {!hideUi && !presenting && <>
+        <button title="Toggle rulers" aria-pressed={showRulers} className="absolute right-5 top-5 z-30 rounded bg-[var(--bg-surface)] p-1.5 text-xs aria-pressed:text-sky-500"
+          onClick={() => setShowRulers(!showRulers)}>Rulers</button>
+        {showRulers && scale > 0 && <Rulers key={slide.id} slide={slide} scale={scale} offset={offset}
+          save={rulerGuides => updateSlide({ rulerGuides })}/>}
+      </>}
+      {spacing.map((guide, index) => <div key={index} className="pointer-events-none absolute z-20 bg-pink-500"
         style={{ left: guide.x, top: guide.y, width: guide.horizontal ? guide.length : 1, height: guide.horizontal ? 1 : guide.length }}>
         <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-pink-700 px-1 text-[10px] text-white">
           {Math.round(guide.distance * 10) / 10} px
@@ -1369,7 +1408,9 @@ function SlottedImage({
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
 }) {
-  const image = useHtmlImage(url);
+  const original = useHtmlImage(url);
+  const image = useMemo(() => original && !videoUrl ? adjustedImage(original, layer.adjustments) : original,
+    [original, videoUrl, layer.adjustments]);
   const videoNode = useRef<Konva.Image>(null);
   const [playing, setPlaying] = useState<HTMLVideoElement>();
   useEffect(() => {
@@ -1475,58 +1516,6 @@ function roundRect(
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
-}
-
-function snap(x: number, y: number, w: number, h: number, slide: Slide, peers: CanvasLayer[] = []) {
-  const cx = slide.width / 2;
-  const cy = slide.height / 2;
-  const guides: { x?: number; y?: number } = {};
-  let nx = Math.round(x / SNAP) * SNAP;
-  let ny = Math.round(y / SNAP) * SNAP;
-  if (Math.abs(x + w / 2 - cx) < SNAP) {
-    nx = cx - w / 2;
-    guides.x = cx;
-  }
-  if (Math.abs(x - slide.padding) < SNAP) {
-    nx = slide.padding;
-    guides.x = slide.padding;
-  }
-  if (Math.abs(x + w - (slide.width - slide.padding)) < SNAP) {
-    nx = slide.width - slide.padding - w;
-    guides.x = slide.width - slide.padding;
-  }
-  if (Math.abs(y + h / 2 - cy) < SNAP) {
-    ny = cy - h / 2;
-    guides.y = cy;
-  }
-  if (Math.abs(y - slide.padding) < SNAP) {
-    ny = slide.padding;
-    guides.y = slide.padding;
-  }
-  if (Math.abs(y + h - (slide.height - slide.padding)) < SNAP) {
-    ny = slide.height - slide.padding - h;
-    guides.y = slide.height - slide.padding;
-  }
-  const baseX = nx;
-  const baseY = ny;
-  const ownX = [baseX, baseX + w / 2, baseX + w];
-  const ownY = [baseY, baseY + h / 2, baseY + h];
-  let bestX = SNAP;
-  let bestY = SNAP;
-  for (const peer of peers) {
-    const peerHeight = peer.type === "text" ? peer.fontSize * peer.lineHeight : peer.height;
-    const peerX = [peer.x, peer.x + peer.width / 2, peer.x + peer.width];
-    const peerY = [peer.y, peer.y + peerHeight / 2, peer.y + peerHeight];
-    for (const targetX of ownX) for (const guideX of peerX) {
-      const delta = guideX - targetX;
-      if (Math.abs(delta) < bestX) { bestX = Math.abs(delta); nx = baseX + delta; guides.x = guideX; }
-    }
-    for (const targetY of ownY) for (const guideY of peerY) {
-      const delta = guideY - targetY;
-      if (Math.abs(delta) < bestY) { bestY = Math.abs(delta); ny = baseY + delta; guides.y = guideY; }
-    }
-  }
-  return { x: nx, y: ny, guides };
 }
 
 function withAlpha(color: string, alpha: number): string {

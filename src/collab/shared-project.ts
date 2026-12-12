@@ -36,6 +36,7 @@ export function writeSharedProject(root: Y.Map<unknown>, project: Project) {
       id: project.id,
       name: project.name,
       brand: project.brand,
+      typography: project.typography,
       fonts: project.fonts,
       components: project.components,
       variables: project.variables,
@@ -97,6 +98,7 @@ export function readSharedProject(root: Y.Map<unknown>): Project | undefined {
     ? Array.from(commentMap.values()).filter(value => value instanceof Y.Map).map(value => value.toJSON() as DesignComment)
     : undefined;
   return { id, name, comments, brand: structuredClone(brand) as Project["brand"], updatedAt: Number(root.get("updatedAt") ?? Date.now()), slides,
+    typography: structuredClone(root.get("typography")) as Project["typography"],
     fonts: structuredClone(root.get("fonts")) as Project["fonts"],
     components: structuredClone(root.get("components")) as Project["components"],
     variables: structuredClone(root.get("variables")) as Project["variables"],

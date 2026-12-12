@@ -128,6 +128,23 @@ export function isLayer(value: unknown): value is Layer {
   if (value.constraints !== undefined && !isConstraints(value.constraints)) return false;
   if (value.autoSizing !== undefined && !isAutoSizing(value.autoSizing)) return false;
   if (value.type === "text") {
+    if (!optionalFinite(value, "paragraphGap", 0, 10000) || !optionalFinite(value, "indent", 0, 10000)
+      || !optionalFinite(value, "curve", -100, 100) || !optionalFinite(value, "fitHeight", 1, 100000)
+      || (value.list !== undefined && value.list !== "bullet" && value.list !== "number")
+      || (value.textPath !== undefined && (!hasText(value.textPath, 100000) || !/^M[MLCQZ0-9., eE+\-]+$/.test(value.textPath)))
+      || (value.highlight !== undefined && !hasText(value.highlight, 32))
+      || (value.styleName !== undefined && !hasText(value.styleName, 80))) return false;
+    if (value.spans !== undefined) {
+      let end = 0;
+      if (!Array.isArray(value.spans) || value.spans.length > 100000) return false;
+      for (const span of value.spans) {
+        if (!isRecord(span) || !finite(span.start,end,100000) || !finite(span.end,span.start+1,100000)
+          || !Number.isInteger(span.start) || !Number.isInteger(span.end)
+          || !optionalFinite(span,"fontSize",1,10000) || !optionalFinite(span,"fontWeight",1,1000)
+          || (span.color !== undefined && !hasText(span.color,32)) || (span.highlight !== undefined && !hasText(span.highlight,32))) return false;
+        end = span.end;
+      }
+    }
     return hasText(value.text, 100_000) && hasText(value.fontFamily, 128) && finite(value.fontSize, 1, 10_000)
       && finite(value.fontWeight, 1, 1000) && finite(value.lineHeight, 0.1, 20) && finite(value.letterSpacing, -1000, 1000)
       && ["left", "center", "right"].includes(String(value.align)) && hasText(value.color, 32)
@@ -135,10 +152,17 @@ export function isLayer(value: unknown): value is Layer {
       && (value.additionalFills === undefined || (Array.isArray(value.additionalFills) && value.additionalFills.length <= 32 && value.additionalFills.every(isAdditionalFill)));
   }
   if (value.type === "image") {
+    const adjustments = value.adjustments;
+    if (adjustments !== undefined && (!isRecord(adjustments) ||
+      !imageAdjustments.every(key => optionalFinite(adjustments, key, -100, 100)))) return false;
     return hasText(value.assetId, 256) && finite(value.height, 1, 100_000) && isCrop(value.crop)
       && finite(value.cornerRadius, 0, 100_000) && optionalFinite(value, "strokeWidth", 0, 10_000);
   }
   if (value.type === "shape") {
+    if (value.glyphs !== undefined && (!Array.isArray(value.glyphs) || value.glyphs.length > 100000 ||
+      !value.glyphs.every(command => isRecord(command) && Array.isArray(command.coords) &&
+        new Map([["M",2],["L",2],["C",6],["Q",4],["Z",0]]).get(String(command.op)) === command.coords.length &&
+        command.coords.every(Number.isFinite)))) return false;
     return (value.strokeStyle === undefined || isStrokeStyle(value.strokeStyle))
       && optionalBoolean(value, "clipContent")
       && optionalBoolean(value, "isMask") && optionalBoolean(value, "isGroup")
@@ -171,6 +195,8 @@ function isSlide(value: unknown): value is Slide {
   if (value.reviewDecision !== undefined && (!isRecord(value.reviewDecision) ||
     !["approved", "changes"].includes(String(value.reviewDecision.status)) ||
     !hasText(value.reviewDecision.revision, 64) || !hasText(value.reviewDecision.snapshotId, 256))) return false;
+  if (value.rulerGuides !== undefined && (!Array.isArray(value.rulerGuides) ||
+      !value.rulerGuides.every(guide => isRecord(guide) && (guide.axis === "x" || guide.axis === "y") && finite(guide.position)))) return false;
   if (!finite(value.width, 1, 100_000) || !finite(value.height, 1, 100_000) || !finite(value.padding, 0, 100_000) || !finite(value.gap, 0, 100_000) || !finite(value.cornerRadius, 0, 100_000)) return false;
   if (!value.layers.every(isLayer) || !isRecord(value.watermark)) return false;
   return typeof value.watermark.enabled === "boolean" && finite(value.watermark.size, 0, 100_000)
@@ -195,6 +221,11 @@ export function isProjectDocument(value: unknown): value is Project {
   if (value.deletedPages !== undefined && (!Array.isArray(value.deletedPages) || !value.deletedPages.every(entry =>
     isRecord(entry) && isSlide(entry.page) && finite(entry.index, 0, MAX_PROJECT_PAGES - 1) &&
     Number.isInteger(entry.index) && finite(entry.deletedAt, 0, Number.MAX_SAFE_INTEGER)))) return false;
+  if (value.typography !== undefined && (!Array.isArray(value.typography) || value.typography.length > 128 ||
+    !value.typography.every(item => isRecord(item) && hasText(item.name,80) && isRecord(item.style)
+      && hasText(item.style.fontFamily,128) && finite(item.style.fontSize,1,10000) && finite(item.style.fontWeight,1,1000)
+      && finite(item.style.lineHeight,0.1,20) && finite(item.style.letterSpacing,-1000,1000) && optionalBoolean(item.style,"italic")
+      && Object.keys(item.style).every(key => ["fontFamily","fontSize","fontWeight","lineHeight","letterSpacing","italic"].includes(key))))) return false;
   if (value.fonts !== undefined && (!Array.isArray(value.fonts) || value.fonts.length > 64 ||
     !value.fonts.every(font => isRecord(font) && hasText(font.family, 128) && hasText(font.assetId, 256)))) return false;
   if (value.variableMode !== undefined && value.variableMode !== "default" && value.variableMode !== "alternate") return false;

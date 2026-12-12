@@ -1,3 +1,4 @@
+import { layoutText, styled } from "../model/typography";
 import { useEffect, useMemo, useState } from "react";
 import { Text } from "konva/lib/shapes/Text";
 import type { AssetInfo } from "../model/store";
@@ -63,6 +64,9 @@ export function useExportIssues(pages: Slide[], selected: Set<string>, assets: R
           letterSpacing: layer.letterSpacing, align: layer.align, text: layer.uppercase ? layer.text.toUpperCase() : layer.text,
           fontStyle: (layer.italic ? "italic " : "") + layer.fontWeight });
         const bounds = node.getSelfRect();
+        const layout = styled(layer) ? layoutText(layer) : undefined;
+        if (layout) bounds.height = layout.height;
+        const overflow = layout && (layout.overflow || (layer.fitHeight && layout.height > layer.fitHeight));
         const transform = new DOMMatrix().translate(layer.x, layer.y).rotate(layer.rotation);
         const corners = [[0, 0], [bounds.width, 0], [0, bounds.height], [bounds.width, bounds.height]]
           .map(([x, y]) => transform.transformPoint({ x, y }));
@@ -74,7 +78,7 @@ export function useExportIssues(pages: Slide[], selected: Set<string>, assets: R
           const inverse = frameTransform(parent).inverse();
           return outside(corners.map(p => inverse.transformPoint(p)), parent.width, parent.height);
         });
-        if (clipped || outside(corners, page.width, page.height))
+        if (overflow || clipped || outside(corners, page.width, page.height))
           warn("Text may be clipped", layer.id, false, true, JSON.stringify([corners, page.width, page.height, clipped?.id, layer.text]));
       }
     }

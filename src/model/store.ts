@@ -1,3 +1,4 @@
+import { rebaseSpans } from "./typography";
 import { remapPaintSources } from "./paints";
 import { continuesSliderDrag } from "./slider-history";
 import { addToFrameTree, frameAncestors, groupableLayers, groupTransform, isFrame, isGroup, layerIsLocked, maskCandidate, subtreeIds, orderedLayers } from "./frames";
@@ -100,6 +101,8 @@ interface EditorState {
 interface EditorActions {
   hydrate: () => Promise<void>;
   persist: () => void;
+  saveTextStyle: (name: string, layer: import("./types").TextLayer) => void;
+  replaceFont: (family: string, replacement: string) => void;
   setProjectName: (name: string) => void;
   setTheme: (theme: "dark" | "light") => void;
   setCleanView: (value: boolean) => void;
@@ -126,6 +129,7 @@ interface EditorActions {
   bindDesignVariable: (field: "fill" | "gap", variableId: string, layerId?: string) => void;
   publishComponent: (rootId: string, name?: string, variantName?: string) => void;
   insertLinkedComponent: (componentId: string, variantId: string) => void;
+  resetComponentOverrides: (rootId: string) => void;
   switchComponentVariant: (rootId: string, variantId: string) => void;
   relinkImageAsset: (previousId: string, replacementId: string, scope?: { pageId: string; layerId?: string }) => void;
   replaceProjectText: (pageIds: ReadonlySet<string>, search: string, replacement: string, matchCase: boolean) => void;
@@ -338,7 +342,7 @@ function patchActiveSlide(project: Project, slideId: string, updater: (slide: Sl
       if (layer.type === "shape" || !layer.contentLink) return layer;
       const value = changes.get(layer.type + ":" + layer.contentLink);
       if (value === layer) return layer;
-      if (value?.type === "text" && layer.type === "text") return { ...layer, text: value.text };
+      if (value?.type === "text" && layer.type === "text") return { ...layer, spans: rebaseSpans(layer, value.text), text: value.text };
       if (value?.type === "image" && layer.type === "image") return { ...layer, assetId: value.assetId, videoAssetId: value.videoAssetId };
       return layer;
     });
@@ -474,6 +478,32 @@ export const useEditorStore = create<Store>()(
         });
       },
 
+      saveTextStyle: (name, source) => set(state => {
+        const {fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, italic} = source;
+        const style = {fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, italic};
+        const typography = [...(state.project.typography ?? []).filter(item => item.name !== name), {name,style}];
+        if (typography.length > 128) return state;
+        const slides = state.project.slides.map(page => {
+          const byId = new Map(page.layers.map(item => [item.id,item]));
+          const layers = page.layers.map(item => item.type === "text" && !layerIsLocked(item,byId) &&
+            (item.styleName === name || (page.id === state.selectedSlideId && item.id === source.id))
+            ? {...item, ...style, styleName:name} : item);
+          return applySlideAutoLayout({...page,layers});
+        });
+        return {project:{...state.project, typography, slides, updatedAt:Date.now()}};
+      }),
+      replaceFont: (family, replacement) => set(state => {
+        const typography = state.project.typography?.map(item => item.style.fontFamily === family
+          ? {...item,style:{...item.style,fontFamily:replacement}} : item);
+        const slides = state.project.slides.map(page => {
+          const byId = new Map(page.layers.map(item => [item.id, item]));
+          const layers = page.layers.map(item =>
+            item.type === "text" && item.fontFamily === family && !layerIsLocked(item, byId)
+              ? {...item, fontFamily: replacement} : item);
+          return applySlideAutoLayout({...page, layers});
+        });
+        return {project:{...state.project, typography, slides, updatedAt: Date.now()}};
+      }),
       setProjectName: (name) =>
         set((state) => ({ project: { ...state.project, name, updatedAt: Date.now() } })),
       setTheme: (theme) => set({ theme }),
@@ -607,6 +637,17 @@ export const useEditorStore = create<Store>()(
           ? updateComponentInstance({ ...page, layers: [...page.layers, root] }, root, undefined, variant) : slide);
         return { selectedLayerIds: [root.id], project: { ...state.project, slides, updatedAt: Date.now() } };
       }),
+      resetComponentOverrides: rootId => set(state => {
+        const page = activeSlide(state);
+        const root = linkedRoot(page?.layers.find(layer => layer.id === rootId));
+        const component = state.project.components?.find(item => item.id === root?.componentLink?.id);
+        const variant = component?.variants.find(item => item.id === root?.componentLink?.variantId);
+        if (!page || !root || !variant) return state;
+        const byId = new Map(page.layers.map(layer => [layer.id, layer]));
+        if (layerIsLocked(root, byId) || [...subtreeIds(page.layers, [root.id])].some(id => byId.get(id)?.locked)) return state;
+        const restored = updateComponentInstance(page, root, undefined, variant);
+        return {project: patchActiveSlide(state.project, page.id, () => restored)};
+      }),
       switchComponentVariant: (rootId, variantId) => set(state => {
         const page = activeSlide(state);
         const root = linkedRoot(page?.layers.find(layer => layer.id === rootId));
@@ -650,7 +691,7 @@ export const useEditorStore = create<Store>()(
           const replacements = byPage.get(page.id);
           if (!replacements) return page;
           const layers = page.layers.map(layer => layer.type === "text" && replacements.has(layer.id)
-            ? { ...layer, text: replacements.get(layer.id)! } : layer);
+            ? { ...layer, spans: rebaseSpans(layer, replacements.get(layer.id)!), text: replacements.get(layer.id)! } : layer);
           return reconcileFramePositions(page, applySlideAutoLayout({ ...page, layers }));
         });
         return { project: { ...state.project, slides, updatedAt: Date.now() } };
@@ -816,6 +857,9 @@ export const useEditorStore = create<Store>()(
           const layer = page?.layers.find(item => item.id === id);
           if (!layer || !page || (layerIsLocked(layer, new Map(page.layers.map(item => [item.id, item]))) &&
             !Object.keys(patch).every(key => key === "visible" || key === "locked"))) return state;
+          if (layer.type === "text" && "text" in patch && typeof patch.text === "string" && !("spans" in patch)) {
+            patch = { ...patch, spans: rebaseSpans(layer, patch.text) };
+          }
           return { project: patchActiveSlide(state.project, page.id, (slide) => ({
             ...slide,
             layers: slide.layers.map((layer) => (layer.id === id ? ({ ...layer, ...patch } as Layer) : layer)),
@@ -978,7 +1022,7 @@ export const useEditorStore = create<Store>()(
         return true;
       },
 
-      setZoom: (zoom) => set({ zoom: Math.min(2.5, Math.max(0.4, zoom)) }),
+      setZoom: (zoom) => set({ zoom: Math.min(2.5, Math.max(0.001, zoom)) }),
 
       loadTemplate: (templateId, pageIndex) =>
         set((state) => {

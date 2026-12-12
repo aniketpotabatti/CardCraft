@@ -1,3 +1,5 @@
+import { fontSpec, type layoutText } from "../../model/typography";
+import type { TextLayer } from "../../model/types";
 import { shaderValue } from "../../model/effects";
 import { strokeGeometry, strokePosition } from "../../model/stroke-style";
 import type { StrokeStyle } from "../../model/types";
@@ -37,6 +39,36 @@ function tile(paint: Paint, key: string, width: number, height: number, draw: (c
   draw(ctx);
   if (cache.size >= 4) cache.clear();
   cache.set(key, canvas);
+  return canvas;
+}
+
+function adjustPixels(tileCtx: CanvasRenderingContext2D, image: HTMLImageElement, adjustments: NonNullable<Paint["adjustments"]>) {
+  const iw = image.naturalWidth;
+  const ih = image.naturalHeight;
+  const canvas = tileCtx.canvas;
+  tileCtx.drawImage(image, 0, 0, iw, ih);
+  const pixels = tileCtx.getImageData(0, 0, canvas.width, canvas.height);
+  const { exposure = 0, contrast = 0, saturation = 0, temperature = 0, tint = 0, highlights = 0, shadows = 0 } = adjustments;
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const gray = 0.2126 * pixels.data[i] + 0.7152 * pixels.data[i + 1] + 0.0722 * pixels.data[i + 2];
+    const tone = highlights * Math.pow(gray / 255, 2) + shadows * Math.pow(1 - gray / 255, 2);
+    for (let c = 0; c < 3; c++) {
+      const value = gray + (pixels.data[i + c] - gray) * (1 + saturation / 100);
+      pixels.data[i + c] = (value * Math.pow(2, exposure / 100) - 128) * (1 + contrast / 100) + 128 + tone
+        + (c === 0 ? temperature * 0.6 : c === 2 ? -temperature * 0.6 : -tint * 0.6);
+    }
+  }
+  tileCtx.putImageData(pixels, 0, 0);
+}
+
+export function adjustedImage(image: HTMLImageElement, adjustments: Paint["adjustments"]) {
+  if (!adjustments || !imageAdjustments.some(key => adjustments[key])) return image;
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  if (!context) return image;
+  adjustPixels(context, image, adjustments);
   return canvas;
 }
 
@@ -123,20 +155,7 @@ function styleFor(ctx: CanvasRenderingContext2D, paint: Paint, area: Area, media
     let source: CanvasImageSource = image;
     if (!video && paint.adjustments && imageAdjustments.some(key => paint.adjustments?.[key])) {
       source = tile(paint, image.src, iw, ih, tileCtx => {
-        const canvas = tileCtx.canvas;
-        tileCtx.drawImage(image, 0, 0, iw, ih);
-        const pixels = tileCtx.getImageData(0, 0, canvas.width, canvas.height);
-        const { exposure = 0, contrast = 0, saturation = 0, temperature = 0, tint = 0, highlights = 0, shadows = 0 } = paint.adjustments!;
-        for (let i = 0; i < pixels.data.length; i += 4) {
-          const gray = 0.2126 * pixels.data[i] + 0.7152 * pixels.data[i + 1] + 0.0722 * pixels.data[i + 2];
-          const tone = highlights * Math.pow(gray / 255, 2) + shadows * Math.pow(1 - gray / 255, 2);
-          for (let c = 0; c < 3; c++) {
-            const value = gray + (pixels.data[i + c] - gray) * (1 + saturation / 100);
-            pixels.data[i + c] = (value * Math.pow(2, exposure / 100) - 128) * (1 + contrast / 100) + 128 + tone
-              + (c === 0 ? temperature * 0.6 : c === 2 ? -temperature * 0.6 : -tint * 0.6);
-          }
-        }
-        tileCtx.putImageData(pixels, 0, 0);
+        adjustPixels(tileCtx, image, paint.adjustments!);
       });
     }
     const sw = source instanceof HTMLCanvasElement ? source.width : iw;
@@ -199,7 +218,8 @@ export function shapePatternSource(layer: ShapeLayer, fills: Paint[], strokes: P
 }
 
 export function paintScene(fills: Paint[], strokes: Paint[], area: Area, media: Media,
-  source: Parameters<typeof styleFor>[4], vector?: { layer: ShapeLayer; preview?: StrokeStyle["brush"] }) {
+  source: Parameters<typeof styleFor>[4], vector?: { layer: ShapeLayer; preview?: StrokeStyle["brush"] },
+  typography?: { layer: TextLayer; layout: ReturnType<typeof layoutText> }) {
   return (context: Konva.Context, rawShape: Konva.Shape) => {
     const ctx = context as PaintContext;
     const shape = rawShape as PaintShape;
@@ -213,6 +233,37 @@ export function paintScene(fills: Paint[], strokes: Paint[], area: Area, media: 
     } : undefined;
     const resolveStyle = (paint: Paint) => styleFor(native,
       staticPaints && paint.kind === "video" ? { ...paint, assetId: paint.posterId } : paint, area, media, source);
+    if (typography) {
+      const { layer, layout } = typography;
+      const opacity = native.globalAlpha;
+      const activeFills = fills.filter(p => p.visible).map(p => ({ style: resolveStyle(p), opacity: p.opacity }));
+      const activeStrokes = strokes.filter(p => p.visible).map(p => ({ style: resolveStyle(p), opacity: p.opacity }));
+      for (const run of layout.runs) {
+        native.save();
+        native.translate(run.x, run.y);
+        native.rotate(run.angle);
+        native.font = fontSpec(layer, run.size, run.weight);
+        native.letterSpacing = layer.letterSpacing + "px";
+        native.textBaseline = "alphabetic";
+        if (run.highlight) {
+          native.fillStyle = run.highlight;
+          native.fillRect(0, -run.size * .86, run.width, run.size * 1.1);
+        }
+        for (const paint of activeFills) {
+          native.globalAlpha = opacity * paint.opacity;
+          native.fillStyle = run.color ?? paint.style;
+          native.fillText(run.text, 0, 0);
+        }
+        if (shape.strokeWidth() > 0) for (const paint of activeStrokes) {
+          native.globalAlpha = opacity * paint.opacity;
+          native.strokeStyle = paint.style;
+          native.lineWidth = shape.strokeWidth();
+          native.strokeText(run.text, 0, 0);
+        }
+        native.restore();
+      }
+      return;
+    }
     ctx.fillStrokeShape = () => {
       native.save();
       try {
