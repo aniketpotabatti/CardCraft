@@ -1,3 +1,4 @@
+import { applyAdjustments } from "../../model/image-adjustments";
 import { fontSpec, type layoutText } from "../../model/typography";
 import type { TextLayer } from "../../model/types";
 import { shaderValue } from "../../model/effects";
@@ -46,28 +47,24 @@ function adjustPixels(tileCtx: CanvasRenderingContext2D, image: HTMLImageElement
   const iw = image.naturalWidth;
   const ih = image.naturalHeight;
   const canvas = tileCtx.canvas;
+  tileCtx.save();
+  if (adjustments.blur) tileCtx.filter = `blur(${Math.max(0, adjustments.blur) * Math.min(canvas.width, canvas.height) / 5000}px)`;
   tileCtx.drawImage(image, 0, 0, iw, ih);
+  tileCtx.restore();
   const pixels = tileCtx.getImageData(0, 0, canvas.width, canvas.height);
-  const { exposure = 0, contrast = 0, saturation = 0, temperature = 0, tint = 0, highlights = 0, shadows = 0 } = adjustments;
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    const gray = 0.2126 * pixels.data[i] + 0.7152 * pixels.data[i + 1] + 0.0722 * pixels.data[i + 2];
-    const tone = highlights * Math.pow(gray / 255, 2) + shadows * Math.pow(1 - gray / 255, 2);
-    for (let c = 0; c < 3; c++) {
-      const value = gray + (pixels.data[i + c] - gray) * (1 + saturation / 100);
-      pixels.data[i + c] = (value * Math.pow(2, exposure / 100) - 128) * (1 + contrast / 100) + 128 + tone
-        + (c === 0 ? temperature * 0.6 : c === 2 ? -temperature * 0.6 : -tint * 0.6);
-    }
-  }
+  applyAdjustments(pixels, adjustments);
   tileCtx.putImageData(pixels, 0, 0);
 }
 
-export function adjustedImage(image: HTMLImageElement, adjustments: Paint["adjustments"]) {
+export function adjustedImage(image: HTMLImageElement, adjustments: Paint["adjustments"], limit = Infinity) {
   if (!adjustments || !imageAdjustments.some(key => adjustments[key])) return image;
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
+  const ratio = Math.min(1,limit/Math.max(image.naturalWidth,image.naturalHeight));
+  canvas.width = Math.max(1,Math.round(image.naturalWidth*ratio));
+  canvas.height = Math.max(1,Math.round(image.naturalHeight*ratio));
   const context = canvas.getContext("2d");
   if (!context) return image;
+  context.scale(canvas.width/image.naturalWidth,canvas.height/image.naturalHeight);
   adjustPixels(context, image, adjustments);
   return canvas;
 }

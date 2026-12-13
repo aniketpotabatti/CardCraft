@@ -1,7 +1,7 @@
 import type { DrawingTool, Point } from "./drawing";
 export type FigmaTool = "move" | "hand" | "frame" | DrawingTool | "text" | "comments";
 
-export type AspectId = "ig-square" | "ig-portrait" | "story" | "x-single" | "x-grid";
+export type AspectId = "ig-square" | "ig-portrait" | "story" | "x-single" | "x-grid" | "linkedin-post" | "linkedin-carousel" | "youtube-thumbnail" | "pinterest-pin" | "custom";
 
 export type Align = "left" | "center" | "right";
 export type WatermarkPosition = "tl" | "tr" | "bl" | "br" | "bc";
@@ -126,7 +126,7 @@ export interface AdditionalFill {
 
 export type GradientKind = "linear" | "radial" | "angular" | "diamond";
 export type GradientStop = { id: string; position: number; color: string; opacity: number };
-export type ImageAdjustment = "exposure" | "contrast" | "saturation" | "temperature" | "tint" | "highlights" | "shadows";
+export type ImageAdjustment = "brightness" | "vibrance" | "sharpness" | "clarity" | "grain" | "blur" | "vignette" | "duotone" | "backgroundRemoval" | "exposure" | "contrast" | "saturation" | "temperature" | "tint" | "highlights" | "shadows";
 export interface Paint extends AdditionalFill {
   kind?: "solid" | "gradient" | "image" | "video" | "pattern" | "shader";
   shader?: ShaderPreset;
@@ -145,8 +145,13 @@ export interface LayerConstraints {
 }
 
 export interface LayerAutoSizing {
-  width?: "fixed" | "fill";
-  height?: "fixed" | "fill";
+  width?: "fixed" | "fill" | "hug";
+  height?: "fixed" | "fill" | "hug";
+  absolute?: boolean;
+  minWidth?: number;
+  maxWidth?: number;
+  minHeight?: number;
+  maxHeight?: number;
 }
 
 export type TextFormat = { color?: string; fontSize?: number; fontWeight?: number; highlight?: string };
@@ -155,6 +160,7 @@ export type TypographyStyle = Pick<TextLayer, "fontFamily" | "fontSize" | "fontW
 export type GlyphCommand = { op: "M" | "L" | "Q" | "C" | "Z"; coords: number[] };
 
 export interface TextLayer extends LayerShadow {
+  carouselPart?: "header" | "footer" | "number";
   spans?: TextSpan[];
   styleName?: string;
   list?: "bullet" | "number";
@@ -201,6 +207,8 @@ export interface TextLayer extends LayerShadow {
 }
 
 export interface ImageLayer extends LayerShadow {
+  cropAngle?: number;
+  imageMask?: { name: string; path: string };
   adjustments?: Paint["adjustments"];
   contentLink?: string;
   autoSizing?: LayerAutoSizing;
@@ -311,6 +319,7 @@ export interface LayoutGuide {
 }
 
 export interface SlideAutoLayout {
+  autoGap?: boolean;
   flow: "horizontal" | "vertical" | "grid";
   wrap: boolean;
   gap: number;
@@ -332,6 +341,14 @@ export interface ExportConfiguration {
 }
 
 export interface BrandKit {
+  headingFont?: string;
+  captionFont?: string;
+  primaryLogo?: string;
+  secondaryLogo?: string;
+  margin?: number;
+  spacing?: number;
+  watermarkPreset?: WatermarkSettings;
+  brandTemplates?: Slide[];
   namedColors?: { name: string; color: string }[];
   name?: string;
   handle?: string;
@@ -342,7 +359,7 @@ export interface BrandKit {
 }
 
 export interface Slide extends LayerShadow {
-  rulerGuides?: { axis: 'x' | 'y'; position: number }[];
+  rulerGuides?: { carousel?: boolean; axis: 'x' | 'y'; position: number }[];
   publishingCaption?: string;
   altText?: string;
   reviewDecision?: { status: "approved" | "changes"; revision: string; snapshotId?: string };
@@ -411,6 +428,9 @@ export interface ComponentVariant {
 }
 
 export interface LinkedComponent {
+  mainId?: string;
+  publishedBy?: string;
+  revision?: string;
   id: string;
   name: string;
   variants: ComponentVariant[];

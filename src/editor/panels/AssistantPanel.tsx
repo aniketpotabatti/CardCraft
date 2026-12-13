@@ -1,3 +1,4 @@
+import { DesignWorkflows } from "./DesignWorkflows";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -48,6 +49,7 @@ export function AssistantPanel({ mount, floating, visible, onFloat, onDock, onCl
   useEditorStore(state => state.selectedSlideId);
   useEditorStore(state => state.selectedLayerIds);
   const selected = editableTarget();
+  const [designOpen,setDesignOpen]=useState(false);
   const [draft, setDraft] = useState("");
   const [intent, setIntent] = useState<Intent>("auto");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -200,6 +202,10 @@ export function AssistantPanel({ mount, floating, visible, onFloat, onDock, onCl
         <Button type="button" variant="ghost" className="size-7 px-0" aria-label="Close Assistant" onClick={onClose}><X size={15} /></Button>
       </header>
 
+      <Button variant="ghost" disabled={!!pending} onClick={()=>setDesignOpen(true)}>
+        <Sparkles size={14}/> Design workflows
+      </Button>
+      {designOpen && <DesignWorkflows close={()=>setDesignOpen(false)}/>}
       <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-label="Assistant conversation">
         {!turns.length && !pending && <>
           <div className="mb-4 mt-3 grid justify-items-center gap-2 text-center">

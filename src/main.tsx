@@ -10,7 +10,7 @@ const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("CardCraft root element is missing");
 const root = createRoot(rootElement);
 
-void import("./App.tsx")
+void import("./Entry.tsx")
   .then(({ default: App }) => {
     root.render(
       <StrictMode>

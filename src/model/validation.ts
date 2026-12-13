@@ -32,7 +32,7 @@ function isLayoutGuide(value: unknown) {
 
 function isAutoLayout(value: unknown) {
   return isRecord(value) && ["horizontal", "vertical", "grid"].includes(String(value.flow))
-    && typeof value.wrap === "boolean" && finite(value.gap, 0, 100_000)
+    && optionalBoolean(value,"autoGap") && typeof value.wrap === "boolean" && finite(value.gap, 0, 100_000)
     && finite(value.paddingTop, 0, 100_000) && finite(value.paddingRight, 0, 100_000)
     && finite(value.paddingBottom, 0, 100_000) && finite(value.paddingLeft, 0, 100_000)
     && ["start", "center", "end"].includes(String(value.alignmentX))
@@ -107,14 +107,19 @@ function isConstraints(value: unknown) {
 }
 
 function isAutoSizing(value: unknown) {
-  return isRecord(value)
-    && (value.width === undefined || ["fixed", "fill"].includes(String(value.width)))
-    && (value.height === undefined || ["fixed", "fill"].includes(String(value.height)));
+  return isRecord(value) && optionalBoolean(value,"absolute")
+    && ["minWidth","maxWidth","minHeight","maxHeight"].every(key => optionalFinite(value,key,1,100000))
+    && (value.width === undefined || ["fixed", "fill", "hug"].includes(String(value.width)))
+    && (value.height === undefined || ["fixed", "fill", "hug"].includes(String(value.height)));
 }
 
 export function isLayer(value: unknown): value is Layer {
   if (!isRecord(value) || (value.name !== undefined && !hasText(value.name, 256)) || !optionalBoolean(value, "strokeVisible") || !hasText(value.id, 256) || !finite(value.x) || !finite(value.y) || !finite(value.width, 1, 100_000)) return false;
   if (!optionalFinite(value, "rotation", -360_000, 360_000) || !optionalFinite(value, "opacity", 0, 1)) return false;
+  if (value.carouselPart !== undefined && (value.type !== "text" || !["header","footer","number"].includes(String(value.carouselPart)))) return false;
+  if (value.componentPartId !== undefined && !hasText(value.componentPartId,256)) return false;
+  if (value.componentLink !== undefined && (!isRecord(value.componentLink) ||
+    !hasText(value.componentLink.id,256) || !hasText(value.componentLink.variantId,256))) return false;
   if (value.contentLink !== undefined && !hasText(value.contentLink, 80)) return false;
   if (value.blendMode !== undefined && !["source-over", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion"].includes(String(value.blendMode))) return false;
   if (!optionalBoolean(value, "shadowEnabled") || !optionalFinite(value, "shadow", 0, 1000) || !optionalFinite(value, "shadowOpacity", 0, 1)
@@ -152,6 +157,10 @@ export function isLayer(value: unknown): value is Layer {
       && (value.additionalFills === undefined || (Array.isArray(value.additionalFills) && value.additionalFills.length <= 32 && value.additionalFills.every(isAdditionalFill)));
   }
   if (value.type === "image") {
+    if (!optionalFinite(value, "cropAngle", -180, 180)) return false;
+    const mask = value.imageMask;
+    if (mask !== undefined && (!isRecord(mask) || !hasText(mask.name, 256) ||
+      !hasText(mask.path, 100000) || !/^M[MLHVCSQTAZ0-9e., +_-]+$/i.test(String(mask.path)))) return false;
     const adjustments = value.adjustments;
     if (adjustments !== undefined && (!isRecord(adjustments) ||
       !imageAdjustments.every(key => optionalFinite(adjustments, key, -100, 100)))) return false;
@@ -187,7 +196,7 @@ function validCompoundPath(value: unknown) {
     }));
 }
 
-function isSlide(value: unknown): value is Slide {
+export function isSlide(value: unknown): value is Slide {
   if (!isRecord(value) || (value.name !== undefined && !hasText(value.name, 256)) || !hasText(value.id, 256) || !isBackground(value.background) || !Array.isArray(value.layers) || value.layers.length > 1000) return false;
   if (value.section !== undefined && !hasText(value.section, 80)) return false;
   if (value.publishingCaption !== undefined && !hasText(value.publishingCaption, 10000) ||
@@ -235,10 +244,19 @@ export function isProjectDocument(value: unknown): value is Project {
         : variable.kind === "spacing" && finite(variable.default, 0, 10_000) && finite(variable.alternate, 0, 10_000))))) return false;
   if (value.components !== undefined && (!Array.isArray(value.components) || value.components.length > 64 ||
     !value.components.every(component => isRecord(component) && hasText(component.id, 256) && hasText(component.name, 80) &&
+      ["mainId","publishedBy","revision"].every(key => component[key]===undefined || hasText(component[key],256)) &&
       Array.isArray(component.variants) && component.variants.length <= 24 && component.variants.every(variant =>
         isRecord(variant) && hasText(variant.id, 256) && hasText(variant.name, 80) && finite(variant.width, 1, 100_000) &&
         finite(variant.height, 1, 100_000) && Array.isArray(variant.layers) && variant.layers.length <= 1000 && variant.layers.every(isLayer))))) return false;
-  if (!isRecord(value.brand) || !hasText(value.brand.logoLight, 2_000_000) || !hasText(value.brand.logoDark, 2_000_000)
+  if (!isRecord(value.brand)) return false;
+  const brand=value.brand;
+  if ([brand.primaryLogo,brand.secondaryLogo,brand.headingFont,brand.captionFont,brand.handle,brand.name]
+    .some(v=>v!==undefined && !hasText(v,256))) return false;
+  if ([brand.margin,brand.spacing].some(v=>v!==undefined && !finite(v,0,1000))) return false;
+  if (brand.brandTemplates!==undefined && (!Array.isArray(brand.brandTemplates) ||
+    brand.brandTemplates.length>20 || !brand.brandTemplates.every(isSlide))) return false;
+  if (brand.watermarkPreset!==undefined && !isSlide({...value.slides[0],watermark:brand.watermarkPreset})) return false;
+  if ( !hasText(value.brand.logoLight, 2_000_000) || !hasText(value.brand.logoDark, 2_000_000)
     || !hasText(value.brand.defaultFont, 128) || !Array.isArray(value.brand.palette) || value.brand.palette.length > 128
     || !value.brand.palette.every((color) => hasText(color, 32))
     || (value.brand.namedColors !== undefined && (!Array.isArray(value.brand.namedColors) || value.brand.namedColors.length > 128

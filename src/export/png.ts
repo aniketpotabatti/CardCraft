@@ -101,6 +101,7 @@ export async function collectSlideBlobs(
   const store = useEditorStore.getState();
   const slides = pageIds ? store.project.slides.filter(page => pageIds.has(page.id)) : store.project.slides;
   const original = store.selectedSlideId;
+  const selection = store.selectedLayerIds;
   const previousCleanView = store.cleanView;
   const blobs: Blob[] = [];
   let anyClamped = false;
@@ -123,6 +124,7 @@ export async function collectSlideBlobs(
     }
   } finally {
     useEditorStore.getState().selectSlide(original);
+    useEditorStore.getState().selectLayers(selection);
     useEditorStore.getState().setExporting(false);
     useEditorStore.getState().setCleanView(previousCleanView);
     useEditorStore.temporal.getState().resume();

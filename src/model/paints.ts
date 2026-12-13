@@ -22,7 +22,7 @@ export function makeGradient(color: string): NonNullable<Paint["gradient"]> {
   ] };
 }
 
-export const imageAdjustments = ["exposure", "contrast", "saturation", "temperature", "tint", "highlights", "shadows"] as const;
+export const imageAdjustments = ["exposure", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "brightness", "vibrance", "sharpness", "clarity", "grain", "blur", "vignette", "duotone", "backgroundRemoval"] as const;
 
 export function remapPaintSources(layer: Layer, ids: Map<string, string>) {
   const map = (stack: Paint[] | undefined) => stack?.map(paint => {

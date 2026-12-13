@@ -13,6 +13,10 @@ export const ASPECT_PRESETS: AspectPreset[] = [
   { id: "ig-portrait", label: "IG Portrait 4:5", width: 1080, height: 1350 },
   { id: "story", label: "Story / Reel 9:16", width: 1080, height: 1920 },
   { id: "x-single", label: "X Single 16:9", width: 1600, height: 900 },
+  { id: "linkedin-post", label: "LinkedIn post", width: 1200, height: 627 },
+  { id: "linkedin-carousel", label: "LinkedIn carousel", width: 1080, height: 1350 },
+  { id: "youtube-thumbnail", label: "YouTube thumbnail", width: 1280, height: 720 },
+  { id: "pinterest-pin", label: "Pinterest pin", width: 1000, height: 1500 },
   { id: "x-grid", label: "X Multi-image", width: 1600, height: 900 },
 ];
 

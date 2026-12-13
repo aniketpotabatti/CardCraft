@@ -170,12 +170,14 @@ export function Swatch({ color, active, onClick }: { color: string; active?: boo
 }
 
 export function Modal({
+  fullscreen = false,
   open,
   onOpenChange,
   title,
   children,
   onCloseAutoFocus,
 }: {
+  fullscreen?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
@@ -186,8 +188,8 @@ export function Modal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="ui-modal-overlay fixed inset-0 z-40" />
-        <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus} className="ui-modal-content fixed z-50 overflow-auto rounded-xl border p-5">
-          <Dialog.Title className="mb-4 text-sm font-semibold text-[var(--text-main)]">{title}</Dialog.Title>
+        <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus} className={fullscreen ? "ui-modal-content cc-workspace fixed z-50 overflow-auto" : "ui-modal-content fixed z-50 overflow-auto rounded-xl border p-5"}>
+          <Dialog.Title className={fullscreen ? "sr-only" : "mb-4 text-sm font-semibold text-[var(--text-main)]"}>{title}</Dialog.Title>
           {children}
         </Dialog.Content>
       </Dialog.Portal>

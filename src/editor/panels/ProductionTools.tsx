@@ -1,3 +1,4 @@
+import { CarouselEditor } from "./CarouselEditor";
 import { useMemo, useState } from "react";
 import { nanoid } from "nanoid";
 import { Button, Field, Input, Modal, NativeSelect } from "../../app/ui";
@@ -5,22 +6,23 @@ import { exportMultiFormatQueue } from "../../export/queue";
 import { readStoredJson, writeStoredValue } from "../../lib/safe-storage";
 import { pageName } from "../../model/names";
 import { ASPECT_PRESETS } from "../../model/presets";
-import { csvBindings, csvPageCopies, parseCsv, resizePageCopies } from "../../model/production-pages";
+import { mapColumns, csvBindings, csvPageCopies, parseCsv, resizePageCopies } from "../../model/production-pages";
 import { activeSlide, useEditorStore } from "../../model/store";
 import type { AspectId, DesignVariable, Slide } from "../../model/types";
-import { MAX_PROJECT_PAGES } from "../../model/validation";
+import { ResizeReview } from "./ResizeReview";
+import { isSlide, MAX_PROJECT_PAGES } from "../../model/validation";
 import { SlidePreview } from "./SlidePreview";
 
-export type ProductionTool = "variables" | "resize" | "export" | "csv";
+export type ProductionTool = "carousel" | "variables" | "resize" | "export" | "csv";
 
-export function ProductionTools({ mode, close, review, prepareExport, section }: {
-  section?: string; mode: ProductionTool; close: () => void; review: () => void;
+export function ProductionTools({ mode, close, review, prepareExport, previewCarousel, section }: {
+  previewCarousel: () => void; section?: string; mode: ProductionTool; close: () => void; review: () => void;
   prepareExport: () => Promise<(() => void) | undefined>;
 }) {
-  const title = { variables: "Design variables", resize: "Resize into formats", export: "Batch export profiles", csv: "Generate pages from CSV" }[mode];
+  const title = { carousel:"Carousel editor", variables: "Design variables", resize: "Resize into formats", export: "Batch export profiles", csv: "Generate pages from CSV or Excel" }[mode];
   const [exporting, setExporting] = useState(false);
   return <Modal open title={title} onOpenChange={open => { if (!open && !exporting) close(); }}>
-    {mode === "variables" ? <Variables />
+    {mode === "carousel" ? <CarouselEditor prepare={prepareExport} preview={previewCarousel} running={exporting} setRunning={setExporting} close={close}/> : mode === "variables" ? <Variables />
       : mode === "export" ? <ExportProfiles close={close} section={section} prepare={prepareExport} running={exporting} setRunning={setExporting} />
       : <GeneratePages mode={mode} review={review} />}
     <div className="mt-3 flex justify-end"><Button type="button" disabled={exporting} onClick={close}>Done</Button></div>
@@ -65,14 +67,23 @@ function Variables() {
   </div>;
 }
 
+const formatLabels = new Map([["ig-square","Instagram square"],["ig-portrait","Instagram portrait"],["story","Instagram Story"],["x-single","X post"]]);
+
 function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () => void }) {
   const page = useEditorStore(activeSlide);
   const project = useEditorStore(state => state.project);
   const assets = useEditorStore(state => state.assets);
   const [formats, setFormats] = useState<AspectId[]>(["ig-square", "ig-portrait", "story"]);
+  const [custom, setCustom] = useState({ width: 1080, height: 1080 });
   const [csv, setCsv] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Slide[]>([]);
+  const [mapping,setMapping] = useState<Record<string,string>>({});
+  const [loading,setLoading] = useState(false);
+  const columns = useMemo(() => {
+    try { return [...(parseCsv(csv,()=>{}).find(Boolean)?.keys() ?? [])]; }
+    catch { return []; }
+  },[csv]);
   const generate = () => {
     if (!page) return;
     setError("");
@@ -82,15 +93,17 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
         ? [[asset.name.trim().toLowerCase(), id] as const] : []));
       const problems: string[] = [];
       const rows = mode === "csv" ? parseCsv(csv, (number, message) => problems.push(`Row ${number}: ${message}`)) : [];
-      const bindings = csvBindings(page);
+      const template = mapColumns(page,mapping);
+      const bindings = csvBindings(template);
+      if(mode==="csv" && !bindings.length) throw Error("Map a column to a layer or add a {{Column}} placeholder.");
       let validRows = 0;
-      const copies = mode === "resize" ? resizePageCopies(page, formats) : rows.flatMap((row, index) => {
+      const copies = mode === "resize" ? resizePageCopies(page, formats.map(id => id === "custom" ? {id, label: "Custom", ...custom} : id), assets) : rows.flatMap((row, index) => {
         if (!row) return [];
         try {
           const missing = bindings.find(binding => !row.get(binding.column)?.trim());
           if (missing) throw new Error("Missing value for " + missing.column);
           if (validRows > remaining) return [];
-          const result = csvPageCopies(page, [row], names, index);
+          const result = csvPageCopies(template, [row], names, index);
           validRows++;
           return result;
         } catch (cause) {
@@ -107,34 +120,62 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
     }
   };
   return <div className="grid gap-3">
-    {mode === "resize" ? <div className="grid gap-1">{ASPECT_PRESETS.filter(preset => preset.id !== "x-grid").map(preset =>
-      <label key={preset.id} className="flex items-center gap-2 text-xs">
-        <input type="checkbox" checked={formats.includes(preset.id)} onChange={event => {
-          setFormats(previous => event.target.checked ? [...previous, preset.id] : previous.filter(id => id !== preset.id)); setPreview([]);
-        }} />{preset.label}
-      </label>)}</div> : <>
-      <p className="text-xs">Use <code>{"{{Column}}"}</code> in text or page names. Press F2 on an image layer to name it <code>{"{{Column}}"}</code>, then supply a filename from Your media in that column.</p>
-      <Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={async event => {
+    {mode === "resize" ? <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {[...ASPECT_PRESETS.filter(p => p.id !== "x-grid"), {id:"custom" as const, label:"Custom", ...custom}].map(preset =>
+        <label key={preset.id} className="flex items-center gap-2 rounded-md border border-[var(--border-base)] p-2 text-xs">
+          <input type="checkbox" checked={formats.includes(preset.id)} onChange={event => {
+            setFormats(event.target.checked ? [...formats,preset.id] : formats.filter(id => id !== preset.id));
+            setPreview([]); setError("");
+          }} />
+          <span>{formatLabels.get(preset.id) ?? preset.label}
+            <small className="block text-[var(--text-muted)]">{preset.width} x {preset.height}</small></span>
+        </label>)}
+      {formats.includes("custom") && (["width","height"] as const).map(axis =>
+        <Field key={axis} label={"Custom "+axis}><Input type="number" min={64} max={16384} value={custom[axis] || ""}
+          onChange={event => {setCustom({...custom,[axis]:Number(event.target.value)}); setPreview([]); setError("");}} /></Field>)}
+    </div> : <>
+      <p className="text-xs">Import CSV or Excel (.xlsx, first worksheet). Map columns below or use {"{{Column}}"} placeholders. Match image filenames to Your media.</p>
+      <Field label="CSV or Excel file"><input type="file" disabled={loading} accept=".csv,.xlsx,text/csv" onChange={async event => {
         const file = event.currentTarget.files?.[0];
-        if (file && file.size <= 1_000_000) { setCsv(await file.text()); setError(""); setPreview([]); }
-        else if (file) setError("Choose a CSV file under 1 MB.");
-      }} /></Field>
+        if (!file) return;
+        event.currentTarget.value="";
+        setPreview([]); setCsv(""); setMapping({}); setLoading(true); setError("");
+        try {
+          if(file.size>1_000_000) throw Error("Choose a file under 1 MB.");
+          const data = /[.]xlsx$/i.test(file.name) ? await workbookCsv(file) : await file.text();
+          if(data.length>1_000_000) throw Error("Reduce the worksheet to one million characters.");
+          setCsv(data);
+        } catch(e) { setError(e instanceof Error?e.message:"Could not import this file."); }
+        finally { setLoading(false); }
+      }}/></Field>
       <Field label="CSV data"><textarea className="min-h-28 rounded border border-[var(--border-base)] bg-[var(--bg-input)] p-2 font-mono text-xs"
-        value={csv} maxLength={1_000_000} onChange={event => { setCsv(event.target.value); setPreview([]); }} /></Field>
+        disabled={loading} value={csv} maxLength={1_000_000} onChange={event => { setMapping({}); setCsv(event.target.value); setPreview([]); }} /></Field>
     </>}
-    {mode === "csv" && page && <details><summary>Column mapping</summary>{csvBindings(page).map((binding, i) =>
-      <p key={i}>{binding.column} → {binding.target}</p>)}</details>}
+    {mode==="csv" && page && columns.length>0 && <details open>
+      <summary>Column mapping</summary>
+      <div className="grid max-h-48 gap-2 overflow-auto py-2">
+        {page.layers.map((l,i)=>l.type==="shape" ? null :
+          <Field key={l.id} label={i+1+" · "+(l.name || (l.type==="text"?l.text.slice(0,32):"Image"))}>
+            <NativeSelect value={mapping[l.id]??""} onChange={e=>{
+              setMapping({...mapping,[l.id]:e.target.value}); setPreview([]); setError("");
+            }}>
+              <option value="">Keep template</option>
+              {columns.map(c=><option key={c}>{c}</option>)}
+            </NativeSelect>
+          </Field>)}
+      </div>
+    </details>}
     {error && <p role="alert" className="max-h-32 overflow-auto whitespace-pre-line text-xs text-rose-500">{error}</p>}
     {preview.length > 0 && <>
       <p role="status" className="text-xs text-[var(--text-muted)]">{preview.length} pages ready</p>
       {mode === "csv" && <details><summary>Longest text</summary><p>{preview.flatMap(page => page.layers.flatMap(layer => layer.type === "text" ? [layer.text] : [])).reduce((a, b) => a.length >= b.length ? a : b, "")}</p></details>}
-      <div className="grid max-h-56 grid-cols-3 gap-2 overflow-auto">{preview.slice(0, 12).map((item, index) =>
-        <div key={item.id}><SlidePreview slide={item} className="h-24" /><p className="truncate text-[10px]">{pageName(item, index)}</p></div>)}</div>
+      {mode === "resize" ? <ResizeReview key={preview[0].id} pages={preview} onChange={setPreview} /> : <div className="grid max-h-56 grid-cols-3 gap-2 overflow-auto">{preview.slice(0, 12).map((item, index) =>
+        <div key={item.id}><SlidePreview slide={item} className="h-24" /><p className="truncate text-[10px]">{pageName(item, index)}</p></div>)}</div>}
     </>}
     <div className="flex justify-end gap-2"><Button onClick={generate} disabled={!page || (mode === "csv" ? !csv.trim() : !formats.length)}>Preview pages</Button>
-      <Button variant="accent" disabled={!preview.length || preview.length + project.slides.length > MAX_PROJECT_PAGES} onClick={() => {
+      <Button variant="accent" disabled={!preview.length || (mode === "resize" && !preview.every(isSlide)) || preview.length + project.slides.length > MAX_PROJECT_PAGES} onClick={() => {
         useEditorStore.getState().appendGeneratedPages(preview); review();
-      }}>Add {preview.length || ""} pages</Button></div>
+      }}>Add {preview.length || ""} {preview.length === 1 ? "page" : "pages"}</Button></div>
   </div>;
 }
 
@@ -253,3 +294,12 @@ function ExportProfiles({ prepare, running, setRunning, section, close }: {
 }
 import { useExportIssues } from "../../export/preflight";
 import { clampPixelRatio } from "../../export/pixel-ratio";
+
+async function workbookCsv(file:File) {
+  const {default:read} = await import("read-excel-file");
+  const rows = await read(file);
+  return rows.map(row=>row.map(value=>{
+    const text=value instanceof Date ? value.toISOString().slice(0,10) : String(value??"");
+    return '"'+text.replaceAll('"','""')+'"';
+  }).join(",")).join("\n");
+}

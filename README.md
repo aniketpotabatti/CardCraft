@@ -1,188 +1,152 @@
 <div align="center">
-
-# 🎨 CardCraft
-
-**A fast, private, 100% browser-native studio for crafting high-fidelity social cards, carousels, and quote visuals.**
-
-[![React 19](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
-[![Tailwind CSS v4](https://img.shields.io/badge/TailwindCSS-v4-38B2AC?style=flat-square&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
-[![Konva Canvas](https://img.shields.io/badge/Canvas-Konva-0D9488?style=flat-square)](https://konvajs.org/)
-[![PWA Ready](https://img.shields.io/badge/PWA-Offline--Ready-5A67D8?style=flat-square)](https://vite-pwa-org.netlify.app/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
-
-*Create pixel-perfect, publication-ready cards for Instagram, X (Twitter), and LinkedIn with zero backend, zero trackers, and zero image uploads.*
-
+  <img src="public/favicon.svg" alt="" width="76" height="76">
+  <h1>CardCraft</h1>
+  <p><strong>Design social posts, carousels, and thumbnails in your browser.</strong></p>
+  <p>
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#try-smart-resize">Smart resize</a> ·
+    <a href="#self-hosting">Self-hosting</a> ·
+    <a href="#development">Development</a> ·
+    <a href="LICENSE">MIT license</a>
+  </p>
 </div>
 
----
+CardCraft is a local-first visual editor for creators and teams who reuse designs across channels. Start with a single post, turn it into several formats, and adjust each copy before exporting. You can design and save projects without an account or API key.
 
-## Overview
+## Quick start
 
-**CardCraft** is a client-side graphic design tool engineered specifically for creators, developers, and founders who want to publish crisp, consistent visual content without the bloat, subscriptions, or privacy liabilities of traditional cloud-based design platforms.
+Use Node.js 24 and npm. From a terminal, run
 
-Everything runs entirely in your browser using an HTML5 Canvas rendering pipeline (`react-konva`). What you design in the editor is mathematically identical to the exported asset — eliminating the font clipping, rendering discrepancies, and blurred text common to DOM-to-image screenshotting tools.
-
----
-
-## Key Highlights
-
-- **Local-First Editing**: Uploaded images and project state are stored on your device via IndexedDB. Optional Unsplash search uses a server-side API route and displays photos from Unsplash.
-- **Pixel-Perfect Canvas Engine**: Built on HTML5 Canvas / Konva. Avoids DOM rasterization bugs; exports match preview pixel-for-pixel at up to **3× resolution (300 DPI equivalent)**.
-- **Multi-Slide Carousel Studio**: Reorder, duplicate, and manage multi-slide sequences with native drag-and-drop (`dnd-kit`). Export complete decks as a single `.zip` archive or individual high-res PNGs.
-- **Intelligent Contrast-Aware Watermarking**: Automatically evaluates canvas luminance beneath brand watermarks and dynamically toggles light/dark modes for maximum legibility.
-- **Social-Optimized Aspect Presets**:
-  - **Instagram Square** (1:1 · `1080 × 1080`)
-  - **Instagram Portrait** (4:5 · `1080 × 1350`)
-  - **Stories / Reels / TikTok** (9:16 · `1080 × 1920`)
-  - **X / Twitter Post** (16:9 · `1200 × 675`)
-  - **X Multi-Image Grid** (2:1 · `1200 × 600`)
-- **Curated Self-Hosted Typography**: Bundled high-character typefaces (`Inter`, `DM Sans`, `Space Grotesk`, `Playfair Display`, `Libre Baskerville`, `Instrument Serif`, `IBM Plex Sans`) served locally with zero external Google Fonts requests.
-- **Offline-Capable PWA**: Installable directly as a Progressive Web App (PWA) via Service Workers for offline workflows.
-- **Non-Destructive State & History**: Immutable project document model powered by Zustand and Zundo with full Undo/Redo (`Ctrl+Z` / `Ctrl+Y`) and local persistence.
-
----
-
-## Architecture & Technical Design
-
-CardCraft treats design documents similarly to a compiler and print press:
-
-```
-┌─────────────────────────────────┐
-│     JSON Document Model         │  ◄── Master State (Zustand + Zundo)
-│  (Slides, Layers, BrandKit)     │
-└──────────────┬──────────────────┘
-               │
-         Render Pipeline
-               │
-    ┌──────────▼──────────┐
-    │  Konva / Stage API  │  ◄── Unified rendering engine
-    └────┬──────────────┬─┘
-         │              │
-         ▼              ▼
-   Interactive       High-Res PNG / ZIP
-   Live Preview      Export Pipeline (fflate)
+```sh
+git clone https://github.com/aniketpotabatti/CardCraft.git
+cd CardCraft
+npm ci
+npm run dev
 ```
 
-### Why HTML5 Canvas instead of DOM rasterizers (`html2canvas` / `html-to-image`)?
-Tools that convert HTML/CSS elements to images often suffer from:
-1. Subpixel antialiasing and blurriness at fractional scaling factors.
-2. Missing or delayed web font rendering.
-3. Unsupported modern CSS gradients, backdrop filters, or line-height quirks across Safari vs. Chrome.
+Open the local URL printed by Vite, usually [http://localhost:5173](http://localhost:5173). Choose **Start designing** to open your workspace or **Open editor** to go straight to the canvas. Click the CardCraft logo in the editor to return to the workspace.
 
-By maintaining an explicit layer graph rendered through Konva, exports are deterministic, fast, and scalable to ultra-high resolutions (`pixelRatio: 1x, 2x, 3x`).
+On your next visit to the root URL, CardCraft opens the workspace by default. Change **Settings → On startup** to resume the last project, open a blank project, or show the landing page. You can also bookmark `/#/welcome`, `/#/home`, or `/#/templates`. Project links open local data in the same browser profile. Use review links to share with others.
 
----
+Press **Ctrl+K** on Windows or Linux, or **⌘K** on macOS, to search the command palette.
 
-## Tech Stack
+> [!IMPORTANT]
+> Projects and imported assets are saved in IndexedDB for the current browser profile and site address. Switching browsers, devices, or ports can make your workspace appear empty. Clearing site data can delete it. Use **Export project file** on the dashboard to save an editable `.cardcraft` backup before moving or clearing data.
 
-| Domain | Technology | Purpose |
-| :--- | :--- | :--- |
-| **Runtime & Core** | React 19, TypeScript, Vite | Fast HMR dev loop, modern React architecture, and strict type safety |
-| **Graphics Engine** | Konva, React-Konva | High-performance 2D canvas scene graph, transformations, hit detection |
-| **Styling & UI** | Tailwind CSS v4, Radix UI Primitives | Clean accessible interfaces, popovers, sliders, and design panels |
-| **State Management** | Zustand + Zundo | Predictable document state with lightweight undo/redo history |
-| **Interactions** | @dnd-kit | Smooth, accessible drag-and-drop filmstrip and layer controls |
-| **Storage & Archive** | idb-keyval, fflate | High-throughput IndexedDB project caching and rapid in-memory ZIP compression |
-| **Typography** | @fontsource | Self-hosted web fonts for privacy, speed, and offline consistency |
-| **Quality & Tests** | Vitest, Oxlint | High-speed unit test runner and modern static analysis |
+## Try smart resize
 
----
+Turn a portrait post into a Story and a thumbnail while keeping the original editable.
 
-## Getting Started
+1. Select the source page and open **Resize into formats** from the command palette.
+2. Select **Instagram Story** and **YouTube thumbnail**. Clear any other checked formats.
+3. Choose **Preview pages**. Use **Review format** to switch between copies.
+4. Check line breaks, image crops, and branding. Adjust layer positions, text width, font size, or image focus. **Reset format** discards edits to just the current copy.
+5. Choose **Add 2 pages**. The original stays in place, and one undo removes the batch.
 
-### Prerequisites
-- Node.js (v18 or newer recommended)
-- npm or pnpm
+| Preset | Width × height in pixels |
+| --- | --- |
+| Instagram portrait | 1080 × 1350 |
+| Instagram square | 1080 × 1080 |
+| Instagram Story | 1080 × 1920 |
+| LinkedIn post | 1200 × 627 |
+| LinkedIn carousel | 1080 × 1350 |
+| YouTube thumbnail | 1280 × 720 |
+| Pinterest pin | 1000 × 1500 |
+| X post | 1600 × 900 |
+| Custom | 64–16,384 per side, whole pixels |
 
-### Installation
+These are CardCraft presets. Resizing adapts spacing, typography, and crops using the source layout. Check dense designs and large changes in aspect ratio before publishing.
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/your-username/Social-Card-Studio.git
-   cd Social-Card-Studio/card-studio
-   ```
+## Editor features
 
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
+| Area | What you can do |
+| --- | --- |
+| Workspace | Organize projects in folders and collections, search, pin favorites, and restore trashed projects. |
+| Canvas | Pan and zoom, select multiple layers, group objects, and align artwork with snapping, rulers, and guides. |
+| Layout | Build nested frames with responsive sizing, padding, gaps, and auto layout. |
+| Typography | Style individual text ranges, upload project fonts, and reuse typography styles. |
+| Images | Crop, mask, and adjust photos while retaining the original image. |
+| Brand and components | Add a brand name and social handle, reuse components, and override instance properties. |
+| Preview and export | Review designs in feed, story, and device views. Export individual PNGs or package multiple pages in a ZIP. |
 
-3. **Start the local development server**:
-   ```bash
-   npm run dev
-   ```
-   Open [http://localhost:5173](http://localhost:5173) in your browser.
+### Generate pages from a spreadsheet
 
-### Optional Unsplash stock photos
+Add a text layer containing `{{Title}}` and another containing `{{Price}}`. Open **Generate pages from CSV** in the command palette and paste the following example.
 
-Create an Unsplash developer application and put its **Access Key** in an ignored `.env.local` file as `UNSPLASH_ACCESS_KEY=your_access_key`. Restart Vite, then open **Assets → Media → Stock photos**. The same configuration works with `npm run preview`.
-
-For a static production build, run `node --env-file=.env.local unsplash-proxy.ts` with Node 22.17 or newer and route same-origin requests under `/api/unsplash/` to the proxy at `127.0.0.1:5180`. Set `UNSPLASH_PROXY_PORT` to change the port. Keep the environment file on the server. The application does not use an Unsplash Secret Key.
-
-Stock photos remain linked to Unsplash across saves and backups, so loading them requires internet access. Apply for production access before opening the integration to general use. [Unsplash API guidelines](https://help.unsplash.com/en/articles/2511245-unsplash-api-guidelines)
-
-### Optional hosted design reviews
-
-Set a private `CARDCRAFT_REVIEW_PUBLISH_KEY` in `.env.local` and restart Vite. Use **Publish a review** in the command palette and enter that key to publish a fixed copy of the current project. The two generated links grant view and comment access respectively. Keep the publishing key on the server and share the generated links with their intended recipients.
-
-For production, run the same Node proxy used for Unsplash and route same-origin `/api/reviews` requests to it over HTTPS. Set `CARDCRAFT_REVIEW_DIR` to a private persistent directory outside the public web root. Published snapshots are separate from live collaboration rooms. To share a newer version, publish a new snapshot.
-
----
-
-## Testing & Build
-
-```bash
-# Run unit tests (vitest)
-npm test
-
-# Run linter
-npm run lint
-
-# Compile and produce production build
-npm run build
-
-# Preview production build locally
-npm run preview
+```csv
+Title,Price
+Studio print,$24
+Pocket sketchbook,$12
 ```
 
-<!---
+Preview the two pages before adding them. To vary an image, name its layer `{{Photo}}` with **F2** and add a `Photo` column containing filenames from **Your media**.
 
-## Project Structure
+## Optional connections
 
-```text
-card-studio/
-├── public/                 # Static assets and PWA icons
-├── src/
-│   ├── app/                # Shell application layout and top navbar
-│   ├── assets/             # Brand logos and iconography
-│   ├── editor/             # Editor views & interactive controls
-│   │   ├── canvas/         # Konva stage, slide renderer, layer transformers
-│   │   ├── filmstrip/      # Multi-slide preview reel & dnd-kit ordering
-│   │   ├── overlays/       # Interactive canvas guidelines and selectors
-│   │   └── panels/         # Style inspector, background, typography, export panels
-│   ├── export/             # PNG canvas rasterization, ZIP packaging & multi-res scaling
-│   ├── lib/                # Utility helpers (color luminance, geometry, storage)
-│   ├── model/              # Pure document schema, presets, layout math, and Zustand store
-│   └── tests/              # Vitest test suites (luminance, layouts, pixel-ratio)
-├── index.html              # Entry HTML
-├── vite.config.ts          # Vite configuration with PWA and Tailwind plugins
-└── package.json            # Scripts and dependency manifest
+The core editor runs locally. These features use network services when you choose them.
+
+| Feature | Setup and data flow |
+| --- | --- |
+| Gemini Assistant | Open the Assistant and use **+** to enter your own Gemini API key. Requests go to Google. Review the prompt and any included design context before sending. |
+| Unsplash | Configure the server access key below. Search requests pass through the CardCraft proxy, and photos load from Unsplash. |
+| Live collaboration | Yjs and WebRTC exchange changes between connected peers using signaling services. Keep a local project backup. |
+| Review links | Configure a publishing key, then run **Publish a review** and enter the key. The server stores a snapshot and comments. Share the appropriate view or comment link. Publish a new snapshot to share later edits. |
+
+### Server configuration
+
+Create `.env.local` at the repository root. Include only the settings you need, replace the example values, and restart Vite. Keep credentials out of Git and client-side `VITE_` variables.
+
+```dotenv
+UNSPLASH_ACCESS_KEY=replace-with-your-unsplash-access-key
+CARDCRAFT_REVIEW_PUBLISH_KEY=replace-with-a-long-random-private-key
+CARDCRAFT_REVIEW_DIR=.cardcraft-reviews
 ```
 
----
+Use the Unsplash **Access Key**. Keep the review publishing key with authorized publishers. Anyone with a review link can use the permissions it grants.
 
-## Roadmap & Future Enhancements
+## Self-hosting
 
-- [ ] Customizable gradient stops and angle pickers
-- [ ] SVG icon and asset sticker tray
-- [ ] Custom font upload support (`.woff2`, `.ttf` via Local Font Access API)
-- [ ] Preset style themes (Minimalist, Editorial, Tech, Neo-brutalist)
-- [ ] Quick social media export profiles (one-click resize across all platforms)
+Run `npm run build` and serve the contents of `dist/` over HTTPS. Use `npm run preview` to check the production build locally.
 
---->
+Vite provides the optional API routes during development and preview. Static hosting alone serves the editor. To enable Unsplash or hosted reviews on a static deployment, run the included Node service from the repository root with at least one API configured.
+
+```sh
+node --env-file=.env.local unsplash-proxy.ts
+```
+
+Forward same-origin requests for `/api/unsplash/*`, `/api/reviews`, and `/api/reviews/*` to `127.0.0.1:5180`, preserving the request paths. Set `UNSPLASH_PROXY_PORT` to change the listening port. For reviews, set `CARDCRAFT_REVIEW_DIR` to a private, persistent directory outside the web root and back it up separately.
+
+## Development
+
+CardCraft uses React, TypeScript, Konva, Zustand, Tailwind CSS, and Vite.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start the development server |
+| `npm run lint` | Run Oxlint |
+| `npm test` | Run the Vitest suite |
+| `npx playwright install chromium` | Install the default browser for end-to-end tests |
+| `npm run test:browser` | Run Playwright against a dedicated local server |
+| `npm run build` | Type-check and build the app |
+| `npm run preview` | Preview the built app locally |
+
+Playwright uses port `5198` by default. Set `CARDCRAFT_TEST_PORT` if it is occupied, or `CARDCRAFT_BROWSER_CHANNEL` to use an installed browser channel such as `msedge`.
+
+### Where to start in the code
+
+- [Application shell and dashboard](src/app/) — workspace navigation, commands, and shared controls
+- [Editor](src/editor/) — canvas interactions, rendering, and inspector panels
+- [Document model](src/model/) — project state, validation, layout, and resizing
+- [Export](src/export/) — rendering and batch output
+- [Collaboration](src/collab/) and [AI](src/ai/) — optional connected workflows
+- [Unit tests](src/tests/) and [browser tests](browser-tests/) — regression coverage
+
+## Contributing
+
+[Open an issue](https://github.com/aniketpotabatti/CardCraft/issues) with reproduction steps, browser version, and expected behavior. For visual bugs, include a screenshot or a small project with sensitive content removed.
+
+For a pull request, keep the change focused, add a regression test where practical, and report the checks you ran. Include before-and-after screenshots for interface changes.
 
 ## License
 
-Distributed under the [MIT License](LICENSE). Free for personal and commercial use.
+[MIT](LICENSE) © 2026 Aniket Potabatti

@@ -1,3 +1,5 @@
+import { LayoutHandles } from "./LayoutHandles";
+import { renderCrop, useImageComparison } from "./image-edit";
 import { layoutText, styled } from "../../model/typography";
 import { adjustedImage } from "./paint-rendering";
 import { snap } from "../../model/snapping";
@@ -685,7 +687,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         shadowOpacity={hasShadow(layer) ? layer.shadowOpacity ?? 0.32 : 0}
         shadowOffsetX={layer.shadowOffsetX ?? 0}
         shadowOffsetY={layer.shadowOffsetY ?? (layer.shadow ? layer.shadow * 0.35 : 0)}
-        draggable={!hideUi && !locked(layer) && !slide.autoLayout}
+        draggable={!hideUi && !locked(layer) && (!slide.autoLayout || !!layer.autoSizing?.absolute)}
         onClick={(event) => {
           event.cancelBubble = true;
           selectOrFollowPrototypeLink(layer.id, event.evt.shiftKey, event.evt.ctrlKey || event.evt.metaKey);
@@ -731,7 +733,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         shadowOpacity={hasShadow(layer) ? layer.shadowOpacity ?? 0.32 : 0}
         shadowOffsetX={layer.shadowOffsetX ?? 0}
         shadowOffsetY={layer.shadowOffsetY ?? (layer.shadow ? layer.shadow * 0.35 : 0)}
-        draggable={!hideUi && !locked(layer) && !slide.autoLayout}
+        draggable={!hideUi && !locked(layer) && (!slide.autoLayout || !!layer.autoSizing?.absolute)}
         onClick={(event) => {
           event.cancelBubble = true;
           selectOrFollowPrototypeLink(layer.id, event.evt.shiftKey, event.evt.ctrlKey || event.evt.metaKey);
@@ -776,7 +778,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
       bindNode={(node) => {
         boundNodes.current[layer.id] = node;
       }}
-      draggable={!hideUi && !locked(layer) && !slide.autoLayout}
+      draggable={!hideUi && !locked(layer) && (!slide.autoLayout || !!layer.autoSizing?.absolute)}
       onDragStart={() => onLayerDragStart(layer.id)}
       onDragMove={(node) => onLayerDragMove(node, layer.id)}
       onDragEnd={() => onLayerDragEnd()}
@@ -819,7 +821,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         shadowOffsetX={layer.shadowOffsetX ?? 0}
         shadowOffsetY={layer.shadowOffsetY ?? (layer.shadow ? layer.shadow * 0.35 : 0)}
         rotation={layer.rotation}
-      draggable={!hideUi && !locked(layer) && !slide.autoLayout}
+      draggable={!hideUi && !locked(layer) && (!slide.autoLayout || !!layer.autoSizing?.absolute)}
         ref={(node: Konva.Node | null) => {
           boundNodes.current[layer.id] = node;
           if (selectedIds.has(layer.id) && node) selectedNode.current = node;
@@ -1223,6 +1225,8 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
                 boundBoxFunc={(oldBox, newBox) => (newBox.width < 20 ? oldBox : newBox)}
               />
             )}
+            {!hideUi && selectedShape?.autoLayout && selectedShape.visible !== false && !locked(selectedShape) &&
+              <LayoutHandles frame={selectedShape} layers={slide.layers} scale={scale}/>}
           </Layer>
         </Stage>
         {presentationGuides && (() => {
@@ -1409,8 +1413,14 @@ function SlottedImage({
   onMouseLeave?: () => void;
 }) {
   const original = useHtmlImage(url);
-  const image = useMemo(() => original && !videoUrl ? adjustedImage(original, layer.adjustments) : original,
-    [original, videoUrl, layer.adjustments]);
+  const comparing = useImageComparison(state => state.id === layer.id) && !hideUi;
+  const adjustments = comparing ? undefined : layer.adjustments;
+  const source = useMemo(() => original && !videoUrl ? adjustedImage(original, adjustments) : original,
+    [original, videoUrl, adjustments]);
+  const customCrop = !videoUrl && !!(layer.cropAngle || layer.imageMask);
+  const {crop:focus, cropAngle, imageMask, width, height} = layer;
+  const image = useMemo(() => source && customCrop ? renderCrop(source, {crop:focus,cropAngle,imageMask,width,height}) : source,
+    [source, customCrop, focus, cropAngle, imageMask, width, height]);
   const videoNode = useRef<Konva.Image>(null);
   const [playing, setPlaying] = useState<HTMLVideoElement>();
   useEffect(() => {
@@ -1427,7 +1437,7 @@ function SlottedImage({
     return () => { active = false; cancelAnimationFrame(raf); video.pause(); video.onloadeddata = null; video.removeAttribute("src"); video.load(); setPlaying(undefined); };
   }, [videoUrl]);
   const currentCrop = layer.crop ?? { x: 0.5, y: 0.5, zoom: 1 };
-  const crop = image
+  const crop = image && !customCrop
     ? coverCrop(image.width, image.height, layer.width, layer.height, currentCrop)
     : undefined;
 
@@ -1459,7 +1469,7 @@ function SlottedImage({
       <Rect
         width={layer.width}
         height={layer.height}
-        fill="#2a2a2e"
+        fill={image ? "transparent" : "#2a2a2e"}
         cornerRadius={layer.cornerRadius}
         stroke={selected && !hideUi ? "#6ea8fe" : undefined}
         strokeWidth={selected && !hideUi ? 2 : 0}

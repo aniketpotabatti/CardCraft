@@ -1,3 +1,5 @@
+import { InstanceControls } from "./InstanceControls";
+import { ResponsiveSizing } from "./ResponsiveSizing";
 import { FontBrowser, TypographyControls } from "./TypographyControls";
 import { layoutText } from "../../model/typography";
 import { ImageCrop, ImageAdjustments } from "./ImageInspector";
@@ -135,7 +137,7 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
   const applyStyleAll = useEditorStore((s) => s.applyStyleAll);
   const registerAsset = useEditorStore((s) => s.registerAsset);
 
-  const [flow, setFlow] = useState<"wrap" | "vertical" | "horizontal" | "grid">("grid");
+  const [oneTimeFlow, setFlow] = useState<"wrap" | "vertical" | "horizontal" | "grid">("grid");
   const [lockAspectRatio, setLockAspectRatio] = useState(false);
   const [constraintsOpen, setConstraintsOpen] = useState(false);
   const [colorPicker, setColorPicker] = useState<{ kind: "fill" | "stroke"; anchor: HTMLButtonElement; paintId: string; targetId: string } | null>(null);
@@ -325,6 +327,7 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
     );
   };
 
+  const flow = slide.autoLayout ? slide.autoLayout.wrap ? "wrap" : slide.autoLayout.flow : oneTimeFlow;
   const applyFlow = () => {
     if (!editable.length) return;
     const gap = Math.max(0, slide.gap);
@@ -423,19 +426,19 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
         ...(axis === "width"
           ? { width: next, ...(lockAspectRatio ? { fontSize: Math.max(1, Math.min(10000, next / ratio / layer.lineHeight)) } : {}) }
           : { fontSize: Math.max(1, Math.min(10000, next / layer.lineHeight)), ...(lockAspectRatio ? { width: next * ratio } : {}) }),
-        ...(slide.autoLayout ? { autoSizing: { ...layer.autoSizing, [axis]: "fixed" as const } } : {}),
+        ...(layer.autoSizing ? { autoSizing: { ...layer.autoSizing, [axis]: "fixed" as const } } : {}),
       });
       return;
     }
     if (lockAspectRatio) {
       updateLayer(layer.id, {
         ...(axis === "width" ? { width: next, height: next / ratio } : { width: next * ratio, height: next }),
-        ...(slide.autoLayout ? { autoSizing: { ...layer.autoSizing, [axis]: "fixed" as const } } : {}),
+        ...(layer.autoSizing ? { autoSizing: { ...layer.autoSizing, [axis]: "fixed" as const } } : {}),
       });
     } else {
       updateLayer(layer.id, {
         ...(axis === "width" ? { width: next } : { height: next }),
-        ...(slide.autoLayout ? { autoSizing: { ...layer.autoSizing, [axis]: "fixed" as const } } : {}),
+        ...(layer.autoSizing ? { autoSizing: { ...layer.autoSizing, [axis]: "fixed" as const } } : {}),
       });
     }
   };
@@ -709,6 +712,7 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
       </Field>}
       {layer && isGroup(layer) && !layer.locked && <div className="grid gap-1.5 px-3">
         {linkedComponent && layer.componentLink ? <>
+          <InstanceControls key={layer.id} root={layer} component={linkedComponent} project={project} page={slide}/>
           <Button onClick={() => useEditorStore.getState().resetComponentOverrides(layer.id)}>Reset overrides</Button>
           <Field label="Component variant">
             <select className={control} value={layer.componentLink.variantId}
@@ -716,13 +720,13 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
               {linkedComponent.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.name}</option>)}
             </select>
           </Field>
-          <div className="grid grid-cols-2 gap-1">
+          {(!linkedComponent.publishedBy || linkedComponent.publishedBy===project.id) && <div className="grid grid-cols-2 gap-1">
             <Button className="h-auto min-h-8 whitespace-normal px-1 text-[10px]" onClick={() => useEditorStore.getState().publishComponent(layer.id)}>Publish changes</Button>
             <Button className="h-auto min-h-8 whitespace-normal px-1 text-[10px]" onClick={() => {
               const name = window.prompt("Name the new variant");
               if (name?.trim()) useEditorStore.getState().publishComponent(layer.id, undefined, name);
             }}>Save as variant</Button>
-          </div>
+          </div>}
         </> : <Button className="h-8 text-xs" onClick={() => {
           const name = window.prompt("Name the linked component", layerName(layer));
           if (name?.trim()) useEditorStore.getState().publishComponent(layer.id, name);
@@ -798,6 +802,7 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
                   aria-label="Frame size"
                   onChange={(event) => setAspect(event.target.value as AspectId)}
                 >
+                  {slide.aspect === "custom" && <option value="custom">Custom ({slide.width} x {slide.height})</option>}
                   {ASPECT_PRESETS.map((preset) => (
                     <option key={preset.id} value={preset.id}>
                       {preset.label}
@@ -898,7 +903,8 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
                     <button
                       key={kind}
                       type="button"
-                      onClick={() => setFlow(kind)}
+                      onClick={() => slide.autoLayout ? updateSlide({autoLayout:{...slide.autoLayout,
+                        wrap:kind==="wrap",flow:kind==="wrap"?"horizontal":kind,autoGap:false}}) : setFlow(kind)}
                       className={`flex h-7 items-center justify-center rounded-md border transition ${
                         flow === kind ? "border-sky-500 bg-sky-500/10 text-sky-500" : "border-[var(--border-base)] text-[var(--text-secondary)] hover:text-[var(--text-main)]"
                       }`}
@@ -925,17 +931,33 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
                   ))}
                 </div>
                 <div className="grid gap-1">
-                  <InspectorNumber key={target.id + "Gap"} label="Gap" value={slide.gap} min={0} reset={0} onChange={next => updateSlide({gap: next})} />
+                  <InspectorNumber key={target.id + "Gap"} label="Gap" value={slide.autoLayout?.gap ?? slide.gap} min={0} reset={0}
+                    onChange={gap => updateSlide(slide.autoLayout ? {autoLayout:{...slide.autoLayout,gap,autoGap:false}} : {gap})} />
                 </div>
               </div>
 
-              <button
+              <Toggle label="Keep page layout responsive" checked={!!slide.autoLayout} onCheckedChange={enabled=>{
+                const x=slide.paddingX ?? slide.padding, y=slide.paddingY ?? slide.padding;
+                updateSlide({autoLayout:enabled ? {flow:flow==="wrap"?"horizontal":flow,wrap:flow==="wrap",gap:slide.gap,
+                  paddingLeft:x,paddingRight:x,paddingTop:y,paddingBottom:y,gridColumns:2,alignmentX:"start",alignmentY:"start"} : undefined});
+              }}/>
+              {slide.autoLayout ? <>
+                {slide.autoLayout.flow==="grid" ? <InspectorNumber label="Grid columns" min={1} max={100} value={slide.autoLayout.gridColumns}
+                  onChange={v=>updateSlide({autoLayout:{...slide.autoLayout!,gridColumns:Math.floor(v)}})}/> :
+                  <Toggle label="Automatic spacing" checked={!!slide.autoLayout.autoGap}
+                    onCheckedChange={autoGap=>updateSlide({autoLayout:{...slide.autoLayout!,autoGap}})}/>}
+                <div className="grid grid-cols-2 gap-1">
+                  {(["paddingTop","paddingBottom","paddingLeft","paddingRight"] as const).map(key=>
+                    <InspectorNumber key={key} label={"Padding "+key.slice(7).toLowerCase()} min={0} value={slide.autoLayout![key]}
+                      onChange={value=>updateSlide({autoLayout:{...slide.autoLayout!,[key]:value}})}/>)}
+                </div>
+              </> : <button
                 type="button"
                 onClick={applyFlow}
                 className="mt-1 flex w-full items-center justify-center rounded-lg bg-[var(--bg-surface-elevated)] py-1.5 text-xs font-medium text-[var(--text-main)] hover:bg-[var(--btn-default-hover)]"
               >
                 Arrange {editable.length} layers once
-              </button>
+              </button>}
             </div>
           )}
 
@@ -1201,8 +1223,8 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
                 </div>
               </div>
 
-              {/* Constraints */}
-              {!slide.autoLayout && (
+              <ResponsiveSizing layer={layer} slide={slide}/>
+              {(!slide.autoLayout || layer.autoSizing?.absolute) && (
                 <div className="pt-1">
                   <button
                     type="button"
@@ -1384,11 +1406,20 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
                   </>}
                   {layer.isFrame && <Field label="Child layout"><select value={layer.autoLayout?.flow ?? "free"} onChange={e => {
                     const flow = e.target.value;
-                    patchLayer({ autoLayout: flow === "free" ? undefined : { wrap: false, gap: 8, paddingTop: 8, paddingBottom: 8, paddingLeft: 8, paddingRight: 8, alignmentX: "start", alignmentY: "start", gridColumns: 2, ...layer.autoLayout, flow: flow as "horizontal" | "vertical" | "grid" } });
+                    patchLayer({ autoLayout: flow === "free" ? undefined : { wrap: false, gap: 8, paddingTop: 8, paddingBottom: 8, paddingLeft: 8, paddingRight: 8, alignmentX: "start", alignmentY: "start", gridColumns: 2, ...layer.autoLayout, autoGap:false, flow: flow as "horizontal" | "vertical" | "grid" } });
                   }}><option value="free">Free position</option><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option><option value="grid">Grid</option></select></Field>}
-                  {layer.isFrame && layer.autoLayout && <InspectorNumber label="Child gap" value={layer.autoLayout.gap} min={0} reset={8}
+                  {layer.isFrame && layer.autoLayout && !layer.autoLayout.autoGap && <InspectorNumber label="Child gap" value={layer.autoLayout.gap} min={0} reset={8}
                     onChange={gap => patchLayer({autoLayout: {...layer.autoLayout!, gap}})}/>}
                   {layer.isFrame && layer.autoLayout && <>
+                    {layer.autoLayout.flow !== "grid" && <Toggle label="Automatic spacing" checked={!!layer.autoLayout.autoGap}
+                      onCheckedChange={autoGap=>patchLayer({autoLayout:{...layer.autoLayout!,autoGap}})}/>}
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["alignmentX","alignmentY"] as const).map(key=><Field key={key} label={"Align "+key.at(-1)}>
+                        <select className={control} value={layer.autoLayout![key]} onChange={e=>patchLayer({autoLayout:{...layer.autoLayout!,[key]:e.target.value}})}>
+                          <option value="start">Start</option><option value="center">Center</option><option value="end">End</option>
+                        </select>
+                      </Field>)}
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       {(["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const).map(key => {
                         const label = "Padding " + key.slice(7).toLowerCase();

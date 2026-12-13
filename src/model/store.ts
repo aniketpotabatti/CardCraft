@@ -1,3 +1,6 @@
+import { applyBrandDefaults } from "./brand";
+import { hasPageStyle, readStyle, stylePage } from "./carousel";
+import { applySlideAutoLayout } from "./responsive-layout";
 import { rebaseSpans } from "./typography";
 import { remapPaintSources } from "./paints";
 import { continuesSliderDrag } from "./slider-history";
@@ -25,7 +28,7 @@ import {
 import { STARTER_TEMPLATES } from "./templates";
 import { textReplacements } from "./project-text";
 import { booleanOperands, combineShapes, shapeOperations, type ShapeOperation } from "./boolean-shapes";
-import { collectComponentVariant, linkedRoot, updateComponentInstance } from "./linked-components";
+import { collectComponentVariant, detachInstance, linkedRoot, refreshNestedVariant, updateComponentInstance } from "./linked-components";
 import { applyDesignVariables } from "./design-variables";
 import type { DesignVariable } from "./types";
 import { assetSource, type UnsplashAttribution } from "../lib/asset-source";
@@ -122,6 +125,7 @@ interface EditorActions {
   updateSlide: (patch: Partial<Slide>) => void;
   setPageSection: (id: string, name: string) => void;
   arrangePageSection: (name: string, action: "duplicate" | "up" | "down") => void;
+  setCarouselPages: (pages: Slide[]) => void;
   appendGeneratedPages: (pages: Slide[]) => void;
   addProjectFont: (font: { family: string; assetId: string }) => void;
   saveDesignVariable: (variable: DesignVariable) => void;
@@ -130,6 +134,7 @@ interface EditorActions {
   publishComponent: (rootId: string, name?: string, variantName?: string) => void;
   insertLinkedComponent: (componentId: string, variantId: string) => void;
   resetComponentOverrides: (rootId: string) => void;
+  changeComponent: (rootId:string, targetId?:string) => void;
   switchComponentVariant: (rootId: string, variantId: string) => void;
   relinkImageAsset: (previousId: string, replacementId: string, scope?: { pageId: string; layerId?: string }) => void;
   replaceProjectText: (pageIds: ReadonlySet<string>, search: string, replacement: string, matchCase: boolean) => void;
@@ -179,92 +184,6 @@ interface EditorActions {
 
 type Store = EditorState & EditorActions;
 
-function applySlideAutoLayout(slide: Slide): Slide {
-  const settings = slide.autoLayout;
-  if (!settings) return slide;
-  const visible = slide.layers.filter((layer) => !layer.parentId && layer.visible !== false);
-  const heightOf = (layer: Layer) => "height" in layer ? layer.height : layer.fontSize * layer.lineHeight;
-  const widths = new Map(visible.map((layer) => [layer.id, layer.width]));
-  const heights = new Map(visible.map((layer) => [layer.id, heightOf(layer)]));
-  const alignCross = (start: number, available: number, size: number, alignment: "start" | "center" | "end") => alignment === "start" ? start : alignment === "end" ? start + available - size : start + (available - size) / 2;
-  const { paddingLeft: left, paddingRight: right, paddingTop: top, paddingBottom: bottom, gap } = settings;
-  const availableWidth = Math.max(1, slide.width - left - right);
-  const availableHeight = Math.max(1, slide.height - top - bottom);
-  const positions = new Map<string, { x: number; y: number }>();
-
-  const fillWidths = visible.filter((layer) => layer.autoSizing?.width === "fill");
-  const fillHeights = visible.filter((layer) => layer.autoSizing?.height === "fill" && "height" in layer);
-  if (settings.flow === "horizontal" && !settings.wrap && fillWidths.length) {
-    const fixed = visible.filter((layer) => layer.autoSizing?.width !== "fill").reduce((sum, layer) => sum + layer.width, 0);
-    const size = Math.max(1, (availableWidth - fixed - gap * (visible.length - 1)) / fillWidths.length);
-    fillWidths.forEach((layer) => widths.set(layer.id, size));
-  } else if (settings.flow === "vertical" && !settings.wrap && fillHeights.length) {
-    const fixed = visible.filter((layer) => layer.autoSizing?.height !== "fill").reduce((sum, layer) => sum + heightOf(layer), 0);
-    const size = Math.max(1, (availableHeight - fixed - gap * (visible.length - 1)) / fillHeights.length);
-    fillHeights.forEach((layer) => heights.set(layer.id, size));
-  }
-  if (settings.flow === "horizontal" && fillHeights.length) {
-    fillHeights.forEach((layer) => heights.set(layer.id, availableHeight));
-  } else if (settings.flow === "vertical" && fillWidths.length) {
-    fillWidths.forEach((layer) => widths.set(layer.id, availableWidth));
-  }
-
-  if (settings.flow === "horizontal" && !settings.wrap) {
-    let x = left;
-    for (const layer of visible) {
-      const width = widths.get(layer.id) ?? layer.width, height = heights.get(layer.id) ?? heightOf(layer);
-      positions.set(layer.id, { x, y: alignCross(top, availableHeight, height, settings.alignmentY) });
-      x += width + gap;
-    }
-  } else if (settings.flow === "vertical" && !settings.wrap) {
-    let y = top;
-    for (const layer of visible) {
-      const width = widths.get(layer.id) ?? layer.width, height = heights.get(layer.id) ?? heightOf(layer);
-      positions.set(layer.id, { x: alignCross(left, availableWidth, width, settings.alignmentX), y });
-      y += height + gap;
-    }
-  } else if (settings.flow === "horizontal" && settings.wrap) {
-    let x = left, y = top, rowHeight = 0;
-    for (const layer of visible) {
-      const width = widths.get(layer.id) ?? layer.width, height = heights.get(layer.id) ?? heightOf(layer);
-      if (x > left && x + width > slide.width - right) { x = left; y += rowHeight + gap; rowHeight = 0; }
-      positions.set(layer.id, { x, y: alignCross(y, rowHeight || height, height, settings.alignmentY) });
-      x += width + gap;
-      rowHeight = Math.max(rowHeight, height);
-    }
-  } else if (settings.flow === "vertical" && settings.wrap) {
-    let x = left, y = top, columnWidth = 0;
-    for (const layer of visible) {
-      const width = widths.get(layer.id) ?? layer.width, height = heights.get(layer.id) ?? heightOf(layer);
-      if (y > top && y + height > slide.height - bottom) { x += columnWidth + gap; y = top; columnWidth = 0; }
-      positions.set(layer.id, { x: alignCross(x, columnWidth || width, width, settings.alignmentX), y });
-      y += height + gap;
-      columnWidth = Math.max(columnWidth, width);
-    }
-  } else {
-    const columns = Math.min(visible.length || 1, Math.max(1, settings.gridColumns));
-    const cellWidth = (availableWidth - gap * (columns - 1)) / columns;
-    visible.filter((layer) => layer.autoSizing?.width === "fill").forEach((layer) => widths.set(layer.id, Math.max(1, cellWidth)));
-    const rowHeights: number[] = [];
-    visible.forEach((layer, index) => { const row = Math.floor(index / columns); rowHeights[row] = Math.max(rowHeights[row] ?? 0, heights.get(layer.id) ?? heightOf(layer)); });
-    const rowOffsets: number[] = [];
-    rowHeights.forEach((_, index) => { rowOffsets[index] = index === 0 ? top : rowOffsets[index - 1] + rowHeights[index - 1] + gap; });
-    visible.forEach((layer, index) => {
-      const column = index % columns, row = Math.floor(index / columns);
-      const cellX = left + column * (cellWidth + gap);
-      const width = widths.get(layer.id) ?? layer.width, height = heights.get(layer.id) ?? heightOf(layer);
-      positions.set(layer.id, { x: alignCross(cellX, cellWidth, width, settings.alignmentX), y: alignCross(rowOffsets[row], rowHeights[row], height, settings.alignmentY) });
-    });
-  }
-
-  return { ...slide, layers: slide.layers.map((layer) => {
-    const position = positions.get(layer.id);
-    const width = widths.get(layer.id);
-    const height = heights.get(layer.id);
-    return position ? { ...layer, ...position, ...(width !== undefined ? { width } : {}), ...(height !== undefined && "height" in layer ? { height } : {}) } : layer;
-  }) };
-}
-
 function reconcileFramePositions(previous: Slide, next: Slide): Slide {
   if (!next.layers.some(layer => layer.parentId)) return next;
   const old = new Map(previous.layers.map(layer => [layer.id, layer]));
@@ -300,32 +219,13 @@ function reconcileFramePositions(previous: Slide, next: Slide): Slide {
     }
     current.set(layer.id, updated);
   }
-  for (const frame of orderedLayers(next.layers)) {
-    if (frame.type !== "shape" || !frame.isFrame || !frame.autoLayout) continue;
-    const parent = current.get(frame.id)!;
-    const children = [...current.values()].filter(child => child.parentId === frame.id);
-    const arranged = applySlideAutoLayout({ ...next, width: parent.width, height: "height" in parent ? parent.height : frame.height, autoLayout: frame.autoLayout,
-      layers: children.map(child => ({ ...child, parentId: undefined, x: child.x - parent.x, y: child.y - parent.y })) });
-    for (const child of arranged.layers) {
-      const before = current.get(child.id)!;
-      const x = parent.x + child.x, y = parent.y + child.y;
-      if (before.type === "shape" && before.isFrame) {
-        for (const id of subtreeIds([...current.values()], [before.id])) {
-          if (id === before.id) continue;
-          const item = current.get(id)!;
-          current.set(id, { ...item, x: item.x + x - before.x, y: item.y + y - before.y });
-        }
-      }
-      current.set(child.id, { ...child, parentId: frame.id, x, y });
-    }
-  }
   return { ...next, layers: next.layers.map(layer => current.get(layer.id)!) };
 }
 
 function patchActiveSlide(project: Project, slideId: string, updater: (slide: Slide) => Slide): Project {
   const source = project.slides.find(page => page.id === slideId);
   if (!source) return project;
-  const updated = reconcileFramePositions(source, applySlideAutoLayout(updater(source)));
+  const updated = applySlideAutoLayout(reconcileFramePositions(source, updater(source)));
   const prior = new Map(source.layers.map(layer => [layer.id, layer]));
   const changes = new Map<string, Layer>();
   for (const layer of updated.layers) {
@@ -468,6 +368,7 @@ export const useEditorStore = create<Store>()(
       },
 
       persist: () => {
+        window.clearTimeout(persistTimer);
         const projectToSave = get().project;
         set({ saveStatus: "saving" });
         void saveProject(projectToSave).then(() => {
@@ -556,6 +457,11 @@ export const useEditorStore = create<Store>()(
         slides.splice(last === -1 ? slides.length : last + 1, 0, { ...page, section });
         return { project: syncCounters({ ...state.project, slides, updatedAt: Date.now() }) };
       }),
+      setCarouselPages: pages => set(state => {
+        const project = syncCounters({...state.project, slides:pages, updatedAt:Date.now()});
+        if (!isProjectDocument(project)) throw new Error("These changes exceed the project limits. Try fewer pages or smaller dimensions.");
+        return {project, selectedLayerIds:[]};
+      }),
       appendGeneratedPages: pages => set(state => {
         if (!pages.length || pages.length + state.project.slides.length > MAX_PROJECT_PAGES) return state;
         return { selectedSlideId: pages[0].id, selectedLayerIds: [], project: syncCounters({
@@ -593,6 +499,7 @@ export const useEditorStore = create<Store>()(
         if (!selected || !root || !isGroup(root) || layerIsLocked(root, new Map(selected.layers.map(layer => [layer.id, layer])))) return state;
         const collection = state.project.components ?? [];
         const existing = collection.find(item => item.id === root.componentLink?.id);
+        if (existing?.publishedBy && existing.publishedBy!==state.project.id) return state;
         const prior = existing?.variants.find(item => item.id === root.componentLink?.variantId);
         if (!existing && (!name?.trim() || collection.length >= 64)) return state;
         if (variantName && (!existing || !variantName.trim() || existing.variants.length >= 24 ||
@@ -601,7 +508,9 @@ export const useEditorStore = create<Store>()(
         const variant = collectComponentVariant(selected, root, variantName ? nanoid() : prior?.id ?? nanoid(),
           variantName?.trim().slice(0, 80) || prior?.name || "Default");
         if (!variant.layers.length || variant.layers.length > 1000) return state;
-        const component = { id, name: existing?.name ?? name!.trim().slice(0, 80),
+        if (variant.layers.some(l => linkedRoot(l)?.componentLink?.id === id)) return state;
+        const component = { ...existing, id, mainId: existing?.mainId ?? rootId,
+          revision: nanoid(), name: existing?.name ?? name!.trim().slice(0, 80),
           variants: prior && !variantName ? existing!.variants.map(item => item.id === prior.id ? variant : item) : [...(existing?.variants ?? []), variant] };
         const slides = state.project.slides.map(page => {
           let updated = page;
@@ -617,9 +526,15 @@ export const useEditorStore = create<Store>()(
               updated = updateComponentInstance(updated, instance, prior, variant);
             }
           }
-          return updated;
+          return updated===page ? page : applySlideAutoLayout(updated);
         });
-        const components = existing ? collection.map(item => item.id === id ? component : item) : [...collection, component];
+        const components = existing ? collection.map(item => {
+          if (item.id===id) return component;
+          if (!prior || variantName || (item.publishedBy && item.publishedBy!==state.project.id)) return item;
+          const variants=item.variants.map(v=>refreshNestedVariant(selected,v,id,prior,variant));
+          return variants.some((v,i)=>v!==item.variants[i]) ? {...item,variants,revision:nanoid()} : item;
+        }) : [...collection, component];
+        if (slides.some(p=>p.layers.length>1000) || components.some(c=>c.variants.some(v=>v.layers.length>1000))) return state;
         return { project: { ...state.project, components, slides, updatedAt: Date.now() } };
       }),
       insertLinkedComponent: (componentId, variantId) => set(state => {
@@ -634,8 +549,27 @@ export const useEditorStore = create<Store>()(
           width: variant.width, height: variant.height, rotation: 0,
         };
         const slides = state.project.slides.map(slide => slide.id === page.id
-          ? updateComponentInstance({ ...page, layers: [...page.layers, root] }, root, undefined, variant) : slide);
+          ? applySlideAutoLayout(updateComponentInstance({ ...page, layers: [...page.layers, root] }, root, undefined, variant)) : slide);
         return { selectedLayerIds: [root.id], project: { ...state.project, slides, updatedAt: Date.now() } };
+      }),
+      changeComponent: (rootId,targetId) => set(state=>{
+        const page = activeSlide(state);
+        const root = linkedRoot(page?.layers.find(l=>l.id===rootId));
+        if (!page || !root) return state;
+        const byId = new Map(page.layers.map(l=>[l.id,l]));
+        if (layerIsLocked(root,byId) || [...subtreeIds(page.layers,[root.id])].some(id=>byId.get(id)?.locked)) return state;
+        const target = state.project.components?.find(c=>c.id===targetId);
+        const variant = target?.variants[0];
+        const current = state.project.components?.find(c=>c.id===root.componentLink?.id);
+        const prior = current?.variants.find(v=>v.id===root.componentLink?.variantId);
+        if (targetId && (!variant || !target || !prior)) return state;
+        const swapped = target && variant ? updateComponentInstance(page,{
+          ...root,name:target.name,componentLink:{id:target.id,variantId:variant.id}
+        },prior,variant) : detachInstance(page,root);
+        if (swapped.layers.length>1000) return state;
+        const components=state.project.components?.map(c=>c.mainId===rootId ? {...c,mainId:undefined} : c);
+        return {project:{...state.project,components,updatedAt:Date.now(),slides:state.project.slides.map(s=>
+          s.id===page.id ? applySlideAutoLayout(swapped) : s)},selectedLayerIds:[rootId]};
       }),
       resetComponentOverrides: rootId => set(state => {
         const page = activeSlide(state);
@@ -646,7 +580,8 @@ export const useEditorStore = create<Store>()(
         const byId = new Map(page.layers.map(layer => [layer.id, layer]));
         if (layerIsLocked(root, byId) || [...subtreeIds(page.layers, [root.id])].some(id => byId.get(id)?.locked)) return state;
         const restored = updateComponentInstance(page, root, undefined, variant);
-        return {project: patchActiveSlide(state.project, page.id, () => restored)};
+        return {project: {...state.project,updatedAt:Date.now(),slides:state.project.slides.map(s=>
+          s.id===page.id ? applySlideAutoLayout(restored) : s)}};
       }),
       switchComponentVariant: (rootId, variantId) => set(state => {
         const page = activeSlide(state);
@@ -658,7 +593,7 @@ export const useEditorStore = create<Store>()(
         const byId = new Map(page.layers.map(layer => [layer.id, layer]));
         if (layerIsLocked(root, byId) || [...subtreeIds(page.layers, [root.id])].some(id => byId.get(id)?.locked)) return state;
         return { project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(slide =>
-          slide.id === page.id ? updateComponentInstance(page, root, prior, next) : slide) } };
+          slide.id === page.id ? applySlideAutoLayout(updateComponentInstance(page, root, prior, next)) : slide) } };
       }),
       relinkImageAsset: (previousId, replacementId, scope) => set(state => {
         if (previousId === replacementId || !state.assets[replacementId] || state.assets[replacementId].isFont) return state;
@@ -692,7 +627,7 @@ export const useEditorStore = create<Store>()(
           if (!replacements) return page;
           const layers = page.layers.map(layer => layer.type === "text" && replacements.has(layer.id)
             ? { ...layer, spans: rebaseSpans(layer, replacements.get(layer.id)!), text: replacements.get(layer.id)! } : layer);
-          return reconcileFramePositions(page, applySlideAutoLayout({ ...page, layers }));
+          return applySlideAutoLayout(reconcileFramePositions(page, { ...page, layers }));
         });
         return { project: { ...state.project, slides, updatedAt: Date.now() } };
       }),
@@ -708,6 +643,7 @@ export const useEditorStore = create<Store>()(
             slide = applyLayout(
               {
                 ...slide,
+                width: current.width, height: current.height,
                 background: { ...current.background },
                 padding: current.padding,
                 gap: current.gap,
@@ -716,7 +652,11 @@ export const useEditorStore = create<Store>()(
               },
               current.layoutId,
             );
+            if (hasPageStyle(current)) slide = stylePage(slide, readStyle(current));
           }
+          const brand = state.project.brand;
+          if (brand.margin !== undefined || brand.spacing !== undefined || brand.watermarkPreset)
+            slide = applyBrandDefaults(slide, brand);
           const project = syncCounters({
             ...state.project,
             slides: [...state.project.slides, slide],
@@ -1197,7 +1137,7 @@ export const useEditorStore = create<Store>()(
         if (!roots.length) return state;
         const moved = new Map(roots.map(layer => [layer.id, { ...layer, parentId }]));
         return { project: { ...state.project, updatedAt: Date.now(), slides: state.project.slides.map(current => current.id === page.id
-          ? { ...current, layers: [...current.layers.filter(layer => !moved.has(layer.id)), ...moved.values()] } : current) } };
+          ? applySlideAutoLayout({ ...current, layers: [...current.layers.filter(layer => !moved.has(layer.id)), ...moved.values()] }) : current) } };
       }),
 
       combineSelectedShapes: (ids, operation) => {

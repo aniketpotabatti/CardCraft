@@ -50,7 +50,7 @@ export default defineConfig(({ mode }) => {
       },
       manifest: {
         name: "CardCraft",
-        short_name: "Card Studio",
+        short_name: "CardCraft",
         description: "Private browser studio for Instagram quote cards, carousels, and X posts.",
         theme_color: "#09090b",
         background_color: "#09090b",
@@ -58,9 +58,9 @@ export default defineConfig(({ mode }) => {
         start_url: "/",
         icons: [
           {
-            src: "favicon.svg",
-            sizes: "any",
-            type: "image/svg+xml",
+            src: "page-fold.png",
+            sizes: "1254x1254",
+            type: "image/png",
             purpose: "any",
           },
         ],

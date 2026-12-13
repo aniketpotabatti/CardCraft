@@ -1,3 +1,10 @@
+import { coverCrop } from "../../lib/crop";
+import { watermarkBox } from "../../lib/svg-raster";
+import { useMemo } from "react";
+import { renderCrop } from "../canvas/image-edit";
+import { adjustedImage } from "../canvas/paint-rendering";
+import { useHtmlImage } from "../canvas/use-html-image";
+import type { ImageLayer } from "../../model/types";
 import { layoutText, styled } from "../../model/typography";
 import { hasShadow } from "../../model/types";
 import { vectorPath } from "../../model/drawing";
@@ -9,6 +16,7 @@ import { useId } from "react";
 import { useEditorStore } from "../../model/store";
 
 interface SlidePreviewProps {
+  review?: boolean;
   assetsOverride?: Record<string, { url: string }>;
   slide: Slide;
   className?: string;
@@ -35,7 +43,7 @@ function textLines(layer: TextLayer, slideWidth: number) {
   return lines.slice(0, 8);
 }
 
-function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; assets: Record<string, { url: string }> }) {
+function PreviewLayer({ layer, slide, assets, review }: { review?:boolean; layer: Layer; slide: Slide; assets: Record<string, { url: string }> }) {
   if (layer.type === "shape" && layer.isMask) return null;
   const transform = layer.flipX || layer.flipY ? `translate(${layer.flipX ? 2 * layer.x + layer.width : 0} ${layer.flipY ? 2 * layer.y + ("height" in layer ? layer.height : layer.fontSize * layer.lineHeight) : 0}) scale(${layer.flipX ? -1 : 1} ${layer.flipY ? -1 : 1})` : undefined;
   if (layer.type === "shape") {
@@ -66,7 +74,7 @@ function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; as
     const url = assets[layer.assetId]?.url;
     if (url) return <g transform={transform}>
       <defs><clipPath id={`preview-image-clip-${slide.id}-${layer.id}`}><rect x={layer.x} y={layer.y} width={layer.width} height={layer.height} rx={layer.cornerRadius} /></clipPath>{hasShadow(layer) ? <filter id={`preview-image-shadow-${slide.id}-${layer.id}`} x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx={layer.shadowOffsetX ?? 0} dy={layer.shadowOffsetY ?? (layer.shadow ?? 0) * 0.35} stdDeviation={(layer.shadow ?? 0) / 2} floodColor={layer.shadowColor ?? "#000000"} floodOpacity={layer.shadowOpacity ?? 0.32} /></filter> : null}</defs>
-        <image href={url} x={layer.x} y={layer.y} width={layer.width} height={layer.height} preserveAspectRatio="xMidYMid slice" opacity={layer.opacity} clipPath={`url(#preview-image-clip-${slide.id}-${layer.id})`} filter={hasShadow(layer) ? `url(#preview-image-shadow-${slide.id}-${layer.id})` : undefined} />
+        <PreviewBitmap layer={layer} url={url} x={layer.x} y={layer.y} width={layer.width} height={layer.height} preserveAspectRatio="none" opacity={layer.opacity} clipPath={`url(#preview-image-clip-${slide.id}-${layer.id})`} filter={hasShadow(layer) ? `url(#preview-image-shadow-${slide.id}-${layer.id})` : undefined} />
         {layer.stroke && (layer.strokeWidth ?? 0) > 0 && <rect x={layer.x} y={layer.y} width={layer.width} height={layer.height} rx={layer.cornerRadius} fill="none" stroke={layer.strokeVisible === false ? undefined : layer.stroke} strokeOpacity={layer.strokeOpacity ?? 1} strokeWidth={layer.strokeWidth} />}
     </g>;
     return (
@@ -78,7 +86,7 @@ function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; as
       </g>
     );
   }
-  if (styled(layer)) return <g transform={transform} opacity={layer.opacity}>
+  if (review || styled(layer)) return <g transform={transform} opacity={layer.opacity}>
     <g transform={`translate(${layer.x} ${layer.y}) rotate(${layer.rotation})`}>
       {layoutText(layer).runs.map((run,index) => <g key={index} transform={`translate(${run.x} ${run.y}) rotate(${run.angle*180/Math.PI})`}>
         {run.highlight && <rect y={-run.size*.86} width={run.width} height={run.size*1.1} fill={run.highlight}/>}
@@ -122,7 +130,7 @@ function PreviewLayer({ layer, slide, assets }: { layer: Layer; slide: Slide; as
   );
 }
 
-export function SlidePreview({ slide, className = "", style, emptyImageSlots = false, footer, assetsOverride }: SlidePreviewProps) {
+export function SlidePreview({ review, slide, className = "", style, emptyImageSlots = false, footer, assetsOverride }: SlidePreviewProps) {
   const byId = new Map(slide.layers.map(layer => [layer.id, layer]));
   const liveAssets = useEditorStore((state) => state.assets);
   const assets = assetsOverride ?? liveAssets;
@@ -158,10 +166,10 @@ export function SlidePreview({ slide, className = "", style, emptyImageSlots = f
         <g clipPath={slide.clipContent === false ? undefined : `url(#preview-clip-${slide.id})`}>
           <g visibility={slide.backgroundVisible === false ? "hidden" : undefined}>
           <rect width={slide.width} height={slide.height} fill={background} fillOpacity={slide.background.kind === "solid" ? slide.background.opacity ?? 1 : 1} />
-          {slide.background.kind === "image" && assets[slide.background.assetId]?.url && <image href={assets[slide.background.assetId].url} width={slide.width} height={slide.height} preserveAspectRatio="xMidYMid slice" clipPath={`url(#preview-bg-clip-${slide.id})`} />}
+          {slide.background.kind === "image" && assets[slide.background.assetId]?.url && <BackgroundImage slide={slide} url={assets[slide.background.assetId].url} />}
           {slide.background.kind === "image" && slide.background.dim > 0 && <rect width={slide.width} height={slide.height} fill="#000" opacity={slide.background.dim} />}
           </g>
-          {orderedLayers(slide.layers).filter(layer => layer.visible !== false && !frameAncestors(layer, byId).some(parent => parent.visible === false)).map((layer) => <g key={layer.id}>{frameAncestors(layer, byId).filter(frame => frame.clipContent).reduceRight<ReactNode>((child, frame) => <g clipPath={`url(#${clipPrefix + frame.id})`}>{child}</g>, <PreviewLayer layer={layer} slide={slide} assets={assets} />)}</g>)}
+          {orderedLayers(slide.layers).filter(layer => layer.visible !== false && !frameAncestors(layer, byId).some(parent => parent.visible === false)).map((layer) => <g key={layer.id}>{frameAncestors(layer, byId).filter(frame => frame.clipContent).reduceRight<ReactNode>((child, frame) => <g clipPath={`url(#${clipPrefix + frame.id})`}>{child}</g>, <PreviewLayer review={review} layer={layer} slide={slide} assets={assets} />)}</g>)}
           {slide.strokeVisible !== false && slide.stroke && (slide.strokeWidth ?? 0) > 0 && <rect x={slide.strokeWidth! / 2} y={slide.strokeWidth! / 2} width={Math.max(0, slide.width - slide.strokeWidth!)} height={Math.max(0, slide.height - slide.strokeWidth!)} rx={slide.cornerRadius} fill="none" stroke={slide.stroke} strokeOpacity={slide.strokeOpacity ?? 1} strokeWidth={slide.strokeWidth} />}
           {imageSlots.map((slot) => {
             const imageLayers = slide.layers.filter((layer) => layer.type === "image");
@@ -173,9 +181,49 @@ export function SlidePreview({ slide, className = "", style, emptyImageSlots = f
               <path d={`M ${rect.x} ${rect.y + rect.height} L ${rect.x + rect.width * 0.4} ${rect.y + rect.height * 0.35} L ${rect.x + rect.width * 0.62} ${rect.y + rect.height * 0.65} L ${rect.x + rect.width} ${rect.y + rect.height * 0.18} L ${rect.x + rect.width} ${rect.y + rect.height} Z`} fill="#cbd5e1" opacity="0.35" />
             </g>;
           })}
+          {review && slide.watermark.enabled && <Brand slide={slide} />}
         </g>
       </svg>
       {footer}
     </div>
   );
+}
+
+function PreviewBitmap({layer,url,...props}: {layer:ImageLayer;url:string} & React.SVGProps<SVGImageElement>) {
+  const image = useHtmlImage(url);
+  const {adjustments,crop,cropAngle,imageMask,width,height} = layer;
+  const href = useMemo(() => {
+    if (!image) return url;
+    const bitmap = adjustedImage(image,adjustments,1024);
+    return renderCrop(bitmap,{crop,cropAngle,imageMask,width,height},512).toDataURL();
+  },[image,url,adjustments,crop,cropAngle,imageMask,width,height]);
+  return <image {...props} href={href}/>;
+}
+
+function BackgroundImage({slide,url}:{slide:Slide;url:string}) {
+  const image=useHtmlImage(url);
+  if (!image || slide.background.kind!=="image") return null;
+  const crop=coverCrop(image.naturalWidth,image.naturalHeight,slide.width,slide.height,slide.background.crop ?? {x:.5,y:.5,zoom:1});
+  const scale=slide.width/crop.width;
+  return <g clipPath={`url(#preview-bg-clip-${slide.id})`}>
+    <image href={url} x={-crop.x*scale} y={-crop.y*scale} width={image.naturalWidth*scale} height={image.naturalHeight*scale}/>
+  </g>;
+}
+
+function Brand({slide}:{slide:Slide}) {
+  const brand=useEditorStore(s=>s.project.brand);
+  const auto=useEditorStore(s=>s.resolvedTone);
+  const wm=slide.watermark;
+  const light=(wm.tone==="auto"?auto:wm.tone)==="light";
+  const lines=[wm.brandName?.trim(),wm.socialHandle?.trim()].filter(Boolean);
+  const {x,y,w,h}=watermarkBox(slide.width,slide.height,wm.size,wm.position,lines.length?4:undefined);
+  const align=wm.position==="bc"?.5:wm.position.endsWith("r")?1:0;
+  return <g opacity={wm.opacity} fill={light?"white":"#111"}>
+    {lines.length ? lines.map((line,i)=>{
+      const bold=line===wm.brandName?.trim();
+      const size=Math.min(w*(bold?.105:.073),w/((line?.length || 1)*.65));
+      return <text key={i} x={x+w*align} y={y+i*w*.135+size} textAnchor={align===1?"end":align?"middle":"start"}
+        fontFamily="Inter" fontWeight={bold?700:400} fontSize={size}>{line}</text>;
+    }) : <image x={x} y={y} width={w} height={h} href={"data:image/svg+xml,"+encodeURIComponent(light?brand.logoLight:brand.logoDark)}/>}
+  </g>;
 }

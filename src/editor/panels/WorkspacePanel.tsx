@@ -1,3 +1,4 @@
+import { BrandManager } from "./BrandManager";
 import { pageName, layerName } from "../../model/names";
 import { frameAncestors, isFrame, isGroup, layerIsLocked, orderedLayers, subtreeIds } from "../../model/frames";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -702,6 +703,7 @@ export function StylesPanel({ query = "" }: { query?: string } = {}) {
     <div className="flex h-full flex-col overflow-y-auto">
       <div className="border-b border-[var(--border-base)] px-3 py-2.5">
         <p className="text-[10px] text-[var(--text-muted)]">Reusable brand tokens and defaults</p>
+        <BrandManager/>
       </div>
       <section className="grid gap-2 border-b border-[var(--border-base)] p-3">
         <div className="flex items-center justify-between">

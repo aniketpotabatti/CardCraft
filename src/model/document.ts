@@ -175,10 +175,10 @@ export function createProject(): Project {
 export function applyLayout(slide: Slide, layoutId: LayoutId): Slide {
   const next: Slide = { ...slide, layoutId };
   const imgSlots = imageSlots(next);
-  const txtSlots = textSlots(next);
+  const txtSlots = textSlots(next).filter(slot=>slot.role!=="counter" || !slide.layers.some(l=>isTextLayer(l) && l.carouselPart==="number"));
   const canPlace = (layer: Layer) => !layer.parentId && !layer.locked && !layer.groupId && layer.visible !== false;
   const images = slide.layers.filter(isImageLayer).filter(canPlace);
-  const texts = slide.layers.filter(isTextLayer).filter(canPlace);
+  const texts = slide.layers.filter(isTextLayer).filter(l=>canPlace(l) && !l.carouselPart);
 
   const placedImages: ImageLayer[] = imgSlots.flatMap((slot, index) => {
     const existing = images[index];

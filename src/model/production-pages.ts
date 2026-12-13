@@ -1,21 +1,6 @@
 import { duplicateSlide } from "./document";
-import { groupTransform } from "./frames";
-import { aspectById } from "./presets";
-import type { AspectId, ShapeLayer, Slide } from "./types";
-
-export function resizePageCopies(source: Slide, formats: AspectId[]) {
-  return formats.map(format => {
-    const target = aspectById(format);
-    const scale = Math.min(target.width / source.width, target.height / source.height);
-    const origin = { x: 0, y: 0, width: source.width, height: source.height, rotation: 0 } as ShapeLayer;
-    const transform = groupTransform(origin, { ...origin, width: source.width * scale, height: source.height * scale,
-      x: (target.width - source.width * scale) / 2, y: (target.height - source.height * scale) / 2 });
-    const copy = duplicateSlide(source);
-    return { ...copy, aspect: format, width: target.width, height: target.height,
-      name: `${source.name ?? "Page"} · ${target.label}`.slice(0, 256),
-      layers: copy.layers.map(layer => transform.apply(layer)) };
-  });
-}
+import type { Slide } from "./types";
+export { resizePageCopies } from "./smart-resize";
 
 export function parseCsv(input: string, reportRow?: (number: number, message: string) => void) {
   const rows: string[][] = [];
@@ -83,4 +68,14 @@ export function csvPageCopies(source: Slide, rows: Map<string, string>[], imageN
     });
     return { ...page, layers, name: `${substitute(source.name ?? "Page", row)} · ${offset + index + 1}`.slice(0, 256) };
   });
+}
+
+export function mapColumns(page:Slide, mapping:Record<string,string>):Slide {
+  return {...page,layers:page.layers.map(layer=>{
+    const column=mapping[layer.id];
+    if(!column || layer.type==="shape") return layer;
+    if(/[{}]/.test(column)) throw Error("Remove braces from column headers.");
+    const token="{{"+column+"}}";
+    return layer.type==="text" ? {...layer,text:token,spans:undefined} : {...layer,name:token};
+  })};
 }

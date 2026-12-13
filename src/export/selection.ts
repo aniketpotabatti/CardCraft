@@ -1,3 +1,4 @@
+import { makePdf } from "./pdf";
 import { effectPadding } from "../model/effects";
 import { strokeGeometry, strokePosition } from "../model/stroke-style";
 import { paintsFor } from "../model/paints";
@@ -209,34 +210,7 @@ function canvasBlob(canvas: HTMLCanvasElement, format: string) {
   }, format, 0.95));
 }
 
-async function pdfFromJpeg(jpeg: Blob, pixelWidth: number, pixelHeight: number, bounds: Bounds) {
-  const width = bounds.width * 0.75, height = bounds.height * 0.75;
-  const encoder = new TextEncoder();
-  const parts: BlobPart[] = [];
-  const offsets = [0];
-  let length = 0;
-  const append = (part: string | Blob) => {
-    const data = typeof part === "string" ? encoder.encode(part) : part;
-    length += data instanceof Blob ? data.size : data.byteLength;
-    parts.push(data);
-  };
-  function object(content: string, binary?: Blob) {
-    offsets.push(length);
-    append(`${offsets.length - 1} 0 obj\n${content}`);
-    if (binary) { append(binary); append("\nendstream"); }
-    append("\nendobj\n");
-  }
-  append("%PDF-1.4\n");
-  object("<< /Type /Catalog /Pages 2 0 R >>");
-  object("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  object(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Art 4 0 R >> >> /Contents 5 0 R >>`);
-  object(`<< /Type /XObject /Subtype /Image /Width ${pixelWidth} /Height ${pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.size} >>\nstream\n`, jpeg);
-  const commands = `q ${width} 0 0 ${height} 0 0 cm /Art Do Q\n`;
-  object(`<< /Length ${commands.length} >>\nstream\n${commands}endstream`);
-  const xref = length;
-  append(`xref\n0 ${offsets.length}\n0000000000 65535 f \n${offsets.slice(1).map(offset => String(offset).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Root 1 0 R /Size ${offsets.length} >>\nstartxref\n${xref}\n%%EOF\n`);
-  return new Blob(parts, { type: "application/pdf" });
-}
+
 
 export async function exportArtwork(slide: Slide, targetId: string | undefined, name: string, config: ExportConfiguration) {
   await waitForFonts();
@@ -252,7 +226,7 @@ export async function exportArtwork(slide: Slide, targetId: string | undefined, 
     ctx.fillStyle = config.background ?? "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const jpeg = await canvasBlob(canvas, "image/jpeg");
-    blob = format === "application/pdf" ? await pdfFromJpeg(jpeg, canvas.width, canvas.height, bounds) : jpeg;
+    blob = format === "application/pdf" ? makePdf([{jpeg,pixelWidth:canvas.width,pixelHeight:canvas.height,width:bounds.width,height:bounds.height}]) : jpeg;
   } else blob = await canvasBlob(canvas, format);
   const extension = { "image/png": "png", "image/webp": "webp", "image/jpeg": "jpg", "image/svg+xml": "svg", "application/pdf": "pdf" }[format];
   downloadBlob(blob, `${slugify(name)}-${config.suffix.trim() ? slugify(config.suffix) : config.scale + "x"}.${extension}`);

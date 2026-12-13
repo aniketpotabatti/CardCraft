@@ -1,3 +1,5 @@
+import { createProject } from "../model/document";
+import { chooseAppearance, useAppearance } from "./appearance";
 import { ProjectDashboard } from "./ProjectDashboard";
 import { isInk, type Ink } from "../model/drawing";
 import type { StrokeStyle } from "../editor/canvas/DrawingSurface";
@@ -6,7 +8,7 @@ import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
 import { BackupPreview } from "../editor/panels/BackupPreview";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { ShareMenu } from "../editor/panels/ShareMenu";
 import { Inspector, PrototypeInspector } from "../editor/panels/Inspector";
@@ -128,7 +130,7 @@ const WORKSPACE_TOOLS: { id: WorkspacePanelId; label: string; icon: typeof FileS
   { id: "assistant", label: "Assistant", icon: Sparkles },
 ];
 
-export function AppShell() {
+export function AppShell({route}:{route:string}) {
   const hydrate = useEditorStore((s) => s.hydrate);
   const hydrated = useEditorStore((s) => s.hydrated);
   const saveStatus = useEditorStore((s) => s.saveStatus);
@@ -147,6 +149,8 @@ export function AppShell() {
   const hydrationWarning = useEditorStore((s) => s.hydrationWarning);
   const theme = useEditorStore((s) => s.theme);
   const setTheme = useEditorStore((s) => s.setTheme);
+  const appearance = useAppearance();
+  useEffect(()=>setTheme(appearance),[appearance,setTheme]);
   const name = useEditorStore((s) => s.project.name);
   const setProjectName = useEditorStore((s) => s.setProjectName);
   const cleanView = useEditorStore((s) => s.cleanView);
@@ -191,7 +195,10 @@ export function AppShell() {
   };
   const [historyOpen, setHistoryOpen] = useState(false);
   const [canvasColor, setCanvasColor] = useState(() => readStoredValue("cardcraft:canvas-color") ?? "");
-  const [projectsOpen, setProjectsOpen] = useState(false);
+  const projectsOpen = /^#\/(home|projects|templates|favorites|archive|trash|settings)(\/|$)/.test(route);
+  const showEditor = (id = useEditorStore.getState().project.id) => {
+    location.hash = "/editor/" + encodeURIComponent(id);
+  };
   const [savedProjects, setSavedProjects] = useState<Project[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [projectsError, setProjectsError] = useState("");
@@ -348,9 +355,10 @@ export function AppShell() {
     { id: "rename-layers", label: "Rename selected layers", group: "Edit", run: () => setProjectTextMode("rename") },
     { id: "project-fonts", label: "Upload and manage project fonts", group: "Project", run: () => setFontsOpen(true) },
     { id: "variables", label: "Design variables", group: "Project", run: () => setProductionTool("variables") },
+    { id: "carousel", label: "Carousel editor", group: "Project", run: () => setProductionTool("carousel") },
     { id: "resize-formats", label: "Resize into formats", group: "Project", run: () => setProductionTool("resize") },
     { id: "export-profiles", label: "Batch export profiles", group: "Project", run: () => setProductionTool("export") },
-    { id: "generate-csv", label: "Generate pages from CSV", group: "Project", run: () => setProductionTool("csv") },
+    { id: "generate-csv", label: "Generate pages from CSV or Excel", group: "Project", run: () => setProductionTool("csv") },
     { id: "publish-review", label: "Publish a review", group: "Project", run: () => setPublishReviewOpen(true) },
     { id: "board", label: boardMode ? "Return to page editor" : "Open infinite canvas", group: "View", run: () => setBoardMode((value) => !value) },
     { id: "focus-mode", label: focusMode ? "Exit distraction-free canvas" : "Collapse panels for focus", group: "View", run: () => setFocusMode((value) => !value) },
@@ -573,9 +581,14 @@ export function AppShell() {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".cardcraft,.json";
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file) return;
+    input.onchange = () => {
+      const file=input.files?.[0];
+      if (file) void readProjectFile(file);
+    };
+    input.click();
+  };
+
+  const readProjectFile = async (file: File) => {
       try {
         if (file.size > MAX_PROJECT_FILE_BYTES) throw new Error("Project files must be smaller than 250 MB.");
         const text = await file.text();
@@ -595,6 +608,7 @@ export function AppShell() {
           const existingBlob = await loadAsset(id);
           if (existingBlob) assets[id] = existingBlob;
         }));
+        if (projectsOpen) showEditor();
         setPendingImport({
           project: structuredClone(targetProject),
           assets,
@@ -604,8 +618,6 @@ export function AppShell() {
       } catch (error) {
         alert(error instanceof Error ? error.message : "Failed to read project file.");
       }
-    };
-    input.click();
   };
 
   const completeImport = async (asCopy: boolean) => {
@@ -686,6 +698,7 @@ export function AppShell() {
       await saveProject(nextProject, project, nextAssets);
       for (const [id, source] of importedAssets) registerAsset(id, { name: id, ...source });
       replaceProject(nextProject);
+      showEditor(nextProject.id);
       setPendingImport(null);
     } catch (error) {
       console.error("Could not import project", error);
@@ -708,14 +721,7 @@ export function AppShell() {
     }
   };
 
-  useEffect(() => {
-    if (hydrated && readStoredValue("cardcraft:home") === "true") {
-      setProjectsOpen(true);
-      void refreshProjects();
-    }
-  }, [hydrated]);
-
-  const openSavedProject = async (savedProject: Project) => {
+  const openSavedProject = async (savedProject: Pick<Project,"id">, fromRoute = false) => {
     try {
       await saveProject(project);
       const latest = await readStoredProject(savedProject.id);
@@ -729,8 +735,9 @@ export function AppShell() {
         const blob = await loadAsset(id);
         if (blob) registerAsset(id, await assetSource(blob));
       }
+      if (fromRoute && location.hash !== route) return;
       replaceProject(structuredClone(latest));
-      setProjectsOpen(false);
+      if (!fromRoute) showEditor(latest.id);
     } catch (error) {
       console.error("Could not open saved project", error);
       setProjectsError("This project could not be opened. Your current project is still available.");
@@ -743,12 +750,47 @@ export function AppShell() {
 
       await saveProject(newProject);
       replaceProject(newProject);
-      setProjectsOpen(false);
+      showEditor(newProject.id);
     } catch (error) {
       console.error("Could not create a project", error);
       setProjectsError("A new project could not be created because the current project could not be saved.");
     }
   };
+
+  const creating = useRef(false);
+  const enterRoute = useEffectEvent(() => {
+    if (projectsOpen) {
+      // A reload from the dashboard can otherwise beat the debounced save.
+      if (saveStatus === "saving") persist();
+      void refreshProjects();
+      return;
+    }
+    if (route === "#/new" && !creating.current) {
+      creating.current=true;
+      history.replaceState(null,"","#/home");
+      const blank = createProject();
+      blank.slides[0].layers=[];
+      void startNewProject(blank).finally(()=>{
+        creating.current=false;
+        if (location.hash === "#/home") window.dispatchEvent(new Event("hashchange"));
+      });
+    } else if (route.startsWith("#/editor/")) {
+      const id = route.slice(9);
+      if (id && id !== encodeURIComponent(project.id)) {
+        let decoded = "";
+        try { decoded = decodeURIComponent(id); } catch { location.hash="/home"; return; }
+        void openSavedProject({id:decoded},true).then(()=>{
+          if (location.hash === route && useEditorStore.getState().project.id !== decoded) {
+            location.hash="/home";
+            alert("This project is unavailable in this browser. Choose a saved project or import a backup.");
+          }
+        });
+      }
+    }
+  });
+  useEffect(() => {
+    if (hydrated) enterRoute();
+  }, [route, hydrated]);
 
   const removeSavedProject = async (savedProject: Project) => {
     if (savedProject.id === project.id) return;
@@ -815,6 +857,19 @@ export function AppShell() {
     };
   }, [placeImage, registerAsset]);
 
+  if (projectsOpen && !hydrated) return <div className="grid min-h-svh place-items-center" role="status">Opening workspace…</div>;
+  if (projectsOpen) return <>
+      <ProjectFontLoader />
+      <Modal fullscreen open={projectsOpen && hydrated} onOpenChange={open=>{if(!open) showEditor();}} title="Your projects">
+        <ProjectDashboard key={route} route={route} library={tab=>{
+            showEditor(); setAssetTab(tab); openWorkspacePanel("assets");
+          }} current={project} projects={savedProjects} loading={projectsLoading}
+          error={projectsError} open={openSavedProject} create={startNewProject} remove={removeSavedProject}
+          close={() => showEditor()} backup={exportProjectJson}
+          upload={importProjectJson} drop={readProjectFile} />
+      </Modal>
+    </>;
+
   const artwork = <div ref={transitionSurface} className="h-full w-full">
     <StageCanvas pagePositions={pagePositions} stroke={inkStyles[ink]} presentationZoom={preview ? mockupKind === "canvas" ? previewZoom : 1 : undefined}
       presentationCrop={preview ? cropRatio : undefined}
@@ -842,16 +897,10 @@ export function AppShell() {
       <ProjectFontLoader />
       {fontsOpen && <ProjectFontsDialog close={() => setFontsOpen(false)} />}
       {productionTool && <Suspense fallback={null}><ProductionTools key={project.id + productionTool} mode={productionTool} section={exportSection}
-        close={() => {setProductionTool(undefined); setExportSection(undefined);}} prepareExport={prepareCanvasForExport}
+        close={() => {setProductionTool(undefined); setExportSection(undefined);}} prepareExport={prepareCanvasForExport} previewCarousel={()=>{setProductionTool(undefined); startPresentation("device");}}
         review={() => { setProductionTool(undefined); setBoardMode(false); setRightPanelOpen(true); setRightPanelTab("review"); }} /></Suspense>}
       {publishReviewOpen && <PublishReview close={() => setPublishReviewOpen(false)} />}
       <HistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} />
-      <Modal open={projectsOpen} onOpenChange={setProjectsOpen} title="Your projects">
-        <ProjectDashboard current={project} projects={savedProjects} loading={projectsLoading}
-          error={projectsError} open={openSavedProject} create={startNewProject} remove={removeSavedProject}
-          close={() => setProjectsOpen(false)} backup={exportProjectJson}
-          upload={() => { setProjectsOpen(false); importProjectJson(); }} />
-      </Modal>
       <Modal open={!!pendingImport} onOpenChange={(open) => { if (!open && !importing) setPendingImport(null); }} title="Import project">
         {pendingImport && <div className="grid max-w-xl gap-4 text-sm">
           <div>
@@ -873,8 +922,12 @@ export function AppShell() {
       </Modal>
       {collaborationMounted && <Suspense fallback={null}><CollaborationPanel open={collaborationOpen} onOpenChange={setCollaborationOpen} onRevealSelection={() => { setBoardMode(false); setActiveTool("move"); }} /></Suspense>}
       <header className="z-20 flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-base)] bg-[var(--bg-surface)] px-3 shadow-sm">
-        <div className="grid size-7 shrink-0 place-items-center rounded-lg bg-sky-500 text-xs font-black text-white shadow-sm">C</div>
-        <Button variant="ghost" className="h-8 px-2" onClick={() => { setProjectsOpen(true); void refreshProjects(); }} title="Open saved projects"><FolderOpen className="size-3.5" /></Button>
+        <button title="Go to workspace" onClick={()=>{location.hash="/home";}}><span role="img" aria-label="CardCraft" className="flex shrink-0 items-center gap-2 text-[var(--text-main)]">
+          <img src="/favicon.svg" alt="" width={26} height={26} />
+          {leftPanelOpen && <span className="hidden text-[17px] font-bold leading-none tracking-[-0.035em] xl:block">CardCraft</span>}
+        </span></button>
+        <Button variant="ghost" className="h-8 px-2" onClick={() => { location.hash="/projects"; }} title="Open saved projects"><FolderOpen className="size-3.5" /></Button>
+        <Button variant="ghost" className="hidden xl:inline-flex" onClick={()=>setProductionTool("carousel")} title="Carousel editor">Carousel</Button>
         <div className="h-5 w-px bg-[var(--border-base)]" />
         <Input value={name} onChange={(event) => setProjectName(event.target.value)} aria-label="Project name" className="h-8 w-24 min-w-0 border-transparent bg-transparent text-xs font-semibold focus:border-sky-500 sm:w-40 lg:w-56" />
         <div className="hidden items-center gap-1 border-l border-[var(--border-base)] pl-2 sm:flex">
@@ -889,7 +942,7 @@ export function AppShell() {
           <Button
             variant="ghost"
             className="h-8 w-8 p-0"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            onClick={() => chooseAppearance(theme === "dark" ? "light" : "dark")}
             title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           >
@@ -1312,7 +1365,7 @@ export function AppShell() {
                       <button
                         type="button"
                         onClick={() => {
-                          setProjectsOpen(true);
+                          location.hash="/home";
                           void refreshProjects();
                           setInspectorUserMenuOpen(false);
                         }}

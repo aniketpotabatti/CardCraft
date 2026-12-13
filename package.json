@@ -49,6 +49,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-konva": "^19.3.2",
+    "read-excel-file": "^5.8.8",
     "tailwind-merge": "^3.7.1",
     "tslib": "^2.9.1",
     "y-webrtc": "^10.3.0",

@@ -1,3 +1,4 @@
+import { ComponentLibrary } from "./ComponentLibrary";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { Check, Clock3, Heart, ImagePlus, Plus, Search, Sparkles, Star, Trash2, UploadCloud } from "lucide-react";
@@ -662,6 +663,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
               <input value={componentQuery} onChange={(event) => setComponentQuery(event.target.value)} placeholder="Search components" aria-label="Search components" data-workspace-search className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-input)] pl-8 pr-3 text-xs text-[var(--text-main)] outline-none focus:border-sky-500" />
             </label>
             {componentError && <p role="alert" className="rounded-md border border-rose-500/20 bg-rose-500/5 px-2.5 py-2 text-[11px] text-rose-500">{componentError}</p>}
+            <ComponentLibrary key={project.id} project={project}/>
             {project.components?.some(component => component.name.toLowerCase().includes(componentQuery.trim().toLowerCase())) && <div className="grid gap-2">
               <h3 className="text-xs font-semibold">Linked project components</h3>
               {project.components.filter(component => component.name.toLowerCase().includes(componentQuery.trim().toLowerCase())).map(component =>

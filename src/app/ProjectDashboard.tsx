@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Archive, Copy, Download, Grid2X2, List, Pin, Plus, Star, Trash2, Upload, X } from "lucide-react";
+import { Archive, Copy, Download, Grid2X2, List, Pin, Plus, Star, Trash2, Upload } from "lucide-react";
 import { SlidePreview } from "../editor/panels/SlidePreview";
-import { readStoredJson, writeStoredValue } from "../lib/safe-storage";
-import { createProject } from "../model/document";
+import { readStoredValue, readStoredJson, writeStoredValue } from "../lib/safe-storage";
+import { AppearancePicker } from "./AppearancePicker";
+import { ASPECT_PRESETS } from "../model/presets";
+import { createSlide, createProject } from "../model/document";
 import { STARTER_TEMPLATES } from "../model/templates";
 import type { Project } from "../model/types";
 import { Button, Input } from "./ui";
@@ -16,6 +18,8 @@ type Details = {
 };
 
 type Props = {
+  route: string;
+  library: (tab:"styles"|"media"|"components")=>void;
   current: Project;
   projects: Project[];
   loading: boolean;
@@ -25,22 +29,27 @@ type Props = {
   create: (project: Project) => Promise<void>;
   remove: (project: Project) => Promise<void>;
   backup: (project: Project) => Promise<void>;
+  drop: (file:File)=>Promise<void>;
   upload: () => void;
 };
 
 const key = "cardcraft:workspace";
-const tabs = ["Projects", "Favorites", "Templates", "Archive", "Trash"];
+const tabs = ["Home","Projects", "Favorites", "Templates", "Archive", "Trash","Settings"];
 const control = "rounded-md border border-[var(--border-base)] bg-[var(--bg-surface)] p-2";
 const icon = "rounded-md p-1.5 hover:bg-[var(--bg-surface-elevated)] aria-pressed:text-sky-500";
 
-export function ProjectDashboard({ current, projects, loading, error, close, open, create, remove, backup, upload }: Props) {
+export function ProjectDashboard({ route, library, current, projects, loading, error, close, open, create, remove, backup, upload, drop }: Props) {
   const [details, setDetails] = useState(() => readStoredJson<Record<string, Details>>(key, {}));
   const [list, setList] = useState(() => readStoredJson(key + ":list", false));
-  const [startup, setStartup] = useState(() => readStoredJson("cardcraft:home", false));
-  const [tab, setTab] = useState("Projects");
+  const [startup, setStartup] = useState(() => readStoredValue("cardcraft:startup") || "home");
+  const tab = tabs.find(item=>item.toLowerCase()===route.split("/")[1]) ?? "Home";
+  const home = tab==="Home";
   const [collection, setCollection] = useState("");
   const [folder, setFolder] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => {
+    const title = route.split("/")[2];
+    return STARTER_TEMPLATES.find(t => encodeURIComponent(t.title) === title)?.title ?? "";
+  });
   const [sort, setSort] = useState("Last edited");
   const [custom, setCustom] = useState(false);
   const [usage, setUsage] = useState("");
@@ -86,7 +95,7 @@ export function ProjectDashboard({ current, projects, loading, error, close, ope
     if (collection && !meta.collections?.includes(collection)) return false;
     if (!matches(p.name) || (folder && folder !== meta.folder)) return false;
     if (meta.status) return tab === meta.status;
-    return tab === "Projects" || (tab === "Favorites" && meta.favorite);
+    return home || tab === "Projects" || (tab === "Favorites" && meta.favorite);
   }).sort((a, b) => {
     const pinned = Number(!!details[b.id]?.pinned) - Number(!!details[a.id]?.pinned);
     return pinned || (sort === "Name" ? a.name.localeCompare(b.name) : b.updatedAt - a.updatedAt);
@@ -94,12 +103,47 @@ export function ProjectDashboard({ current, projects, loading, error, close, ope
   const results = templates.filter(t => matches(t.title + " " + t.category));
   const gallery = tab === "Templates";
 
-  return <fieldset disabled={busy} className="min-w-0 space-y-4 text-xs disabled:opacity-60">
+  return <fieldset onDragOver={event=>event.preventDefault()} onDrop={event=>{
+    event.preventDefault();
+    const file=event.dataTransfer.files[0];
+    if (!busy && file && /\.(cardcraft|json)$/i.test(file.name)) void run(()=>drop(file));
+  }} disabled={busy} className="min-w-0 space-y-4 text-xs disabled:opacity-60">
+    <header className="flex items-center gap-3 pb-6">
+      <a href="#/welcome" className="flex items-center gap-2 text-xl min-[1050px]:-ml-[225px] font-bold tracking-tight"><img src="/favicon.svg" alt="" width="29"/>CardCraft</a>
+      <div className="ml-auto"><AppearancePicker/></div>
+      <Button variant="ghost" onClick={close}>Open editor</Button>
+    </header>
+    <nav className="flex flex-wrap gap-1 border-b border-[var(--border-base)] pb-3">
+      {tabs.map(name => <button key={name} aria-pressed={tab === name}
+        className="rounded-md px-3 py-2 font-medium hover:bg-[var(--bg-surface-elevated)] aria-pressed:bg-sky-500/15 aria-pressed:text-sky-500"
+        onClick={() => {location.hash="/"+name.toLowerCase();}}>{name}</button>)}
+      <span className="my-2 w-full border-t border-[var(--border-base)] pt-4 text-xs text-[var(--text-muted)]">In the editor</span>
+      {(["styles","media","components"] as const).map((item,i)=><button key={item} className="rounded-md p-2 hover:bg-[var(--bg-surface-elevated)]" onClick={()=>library(item)}>{["Brand styles","Media library","Components"][i]}</button>)}
+    </nav>
+    <h1 className="text-3xl font-semibold tracking-tight">{home?"What would you like to create?":tab}</h1>
+    {tab==="Settings" ? <label className="flex items-center gap-4">On startup
+      <select className={control} value={startup} onChange={event=>{
+        const next=event.target.value;
+        if(writeStoredValue("cardcraft:startup",next)) setStartup(next);
+        else setWarning("Could not save startup preference.");
+      }}>
+        <option value="home">Workspace</option><option value="editor">Last project</option>
+        <option value="welcome">Landing page</option><option value="new">Blank project</option>
+      </select>{warning}</label> : <>
+    {home && <div className="grid grid-cols-2 gap-3 py-3 lg:grid-cols-5">
+      {ASPECT_PRESETS.filter(p=>["ig-portrait","ig-square","story","youtube-thumbnail","linkedin-carousel"].includes(p.id)).map((preset,i)=>
+        <button key={preset.id} className="flex flex-col items-start gap-2 rounded-xl p-4 text-left text-zinc-950 transition-transform hover:-translate-y-0.5"
+          style={{background:["#f9caca","#b5d6ff","#e2ed9f","#fed8ab","#9ee2d7"][i]}}
+          onClick={()=>run(()=>create({...createProject(),name:preset.label,slides:[{...createSlide(preset.id),layers:[]}]}))}>
+          <span className="mb-2 grid h-9 place-items-center rounded border-2" style={{aspectRatio:preset.width/preset.height}}><Plus size={14}/></span>
+          <strong>{preset.label}</strong><span>{preset.width} × {preset.height}</span>
+        </button>)}
+    </div>}
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="ghost" onClick={upload}><Upload size={15}/> Import</Button>
       <Button className="ml-auto" aria-expanded={custom} onClick={() => setCustom(!custom)}>Custom size</Button>
       <Button variant="accent" onClick={() => run(() => create(createProject()))}><Plus size={15}/> New project</Button>
-      <button className={icon} title="Return to editor" onClick={close}><X size={18}/></button>
+
     </div>
     {custom && <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault();
@@ -116,13 +160,9 @@ export function ProjectDashboard({ current, projects, loading, error, close, ope
       </label>)}
       <Button type="submit">Create blank project</Button>
     </form>}
-    <nav className="flex flex-wrap gap-1 border-b border-[var(--border-base)] pb-3">
-      {tabs.map(name => <button key={name} aria-pressed={tab === name}
-        className="rounded-md px-3 py-2 font-medium hover:bg-[var(--bg-surface-elevated)] aria-pressed:bg-sky-500/15 aria-pressed:text-sky-500"
-        onClick={() => { setTab(name); setCollection(""); setFolder(""); setQuery(""); }}>{name}</button>)}
-    </nav>
+    {home && <h2 className="pt-4 text-lg font-semibold">Continue working</h2>}
     <div className="flex flex-wrap items-center gap-2">
-      <Input className="min-w-32 flex-1" placeholder={gallery ? "Search templates" : "Search projects"} value={query} onChange={e => setQuery(e.target.value)}/>
+      <Input className="min-w-32 flex-1" placeholder={gallery ? "Search templates" : home ? "Search projects and templates" : "Search projects"} value={query} onChange={e => setQuery(e.target.value)}/>
       {!gallery && <>
         <select className={control} aria-label="Collection" value={collection} onChange={e => setCollection(e.target.value)}>
           <option value="">All collections</option>
@@ -204,9 +244,15 @@ export function ProjectDashboard({ current, projects, loading, error, close, ope
       })}
       {loading && !gallery ? <p>Loading projects…</p> : !(gallery ? results : visible).length && <p className="col-span-full py-12 text-center">No {gallery ? "templates" : "projects"} here.</p>}
     </div>
+    {home && <><h2 className="pt-4 text-lg font-semibold">Explore templates</h2>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">{results.slice(0,4).map(t=>
+        <button key={t.id} className="text-left" onClick={()=>run(()=>create({...createProject(),name:t.title,slides:t.pages}))}>
+          <SlidePreview slide={t.pages[0]} className="mb-2 h-44"/>{t.title}
+        </button>)}</div></>}
+    </>}
     <footer className="flex flex-wrap justify-between gap-2 border-t border-[var(--border-base)] pt-3 text-[var(--text-muted)]">
-      <span>Saved in this browser {usage && "· " + usage}</span>
-      <label><input type="checkbox" checked={startup} onChange={() => persist("cardcraft:home", !startup, setStartup)}/> Show workspace on startup</label>
+      <span>Drop a .cardcraft file to import · Saved in this browser {usage && "· " + usage}</span>
+      <a href="#/welcome">About CardCraft</a>
     </footer>
   </fieldset>;
 }

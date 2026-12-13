@@ -1,0 +1,70 @@
+.cc-menu{display:none}
+.cc-site{--paper:#faf9f5;--ink:#151617;--accent:#2443e6;--line:#17171726;min-height:100svh;color:var(--ink);background:var(--paper);font-size:15px}
+.dark .cc-site{--paper:#131416;--ink:#faf9f5;--accent:#a3bcff;--line:#ffffff36}
+.cc-site :is(nav,section,footer){width:min(90%,1280px);margin-inline:auto}
+.cc-site header{border-bottom:1px solid var(--line)}
+.cc-site :where(nav,footer,.cc-links,.cc-word,.cc-action,.cc-links a){display:flex;align-items:center;gap:12px}
+.cc-site nav{height:78px;font-size:14px;font-weight:550}
+.cc-word{margin-right:auto;letter-spacing:-.05em;font-size:23px;font-weight:700}
+.cc-site .cc-links{gap:32px;margin-right:24px}
+.cc-site button,.cc-site summary{cursor:pointer}
+.cc-site :is(button,a):hover:not(.cc-action){color:var(--accent)}
+.cc-site .cc-action{width:fit-content;background:var(--ink);color:var(--paper);padding:11px 18px;border-radius:30px;font-weight:600;transition:transform .18s}
+.cc-action:hover,.cc-examples a:hover{transform:translateY(-3px)}
+.cc-action:active{transform:scale(.98)}
+.cc-intro{display:grid;grid-template-columns:2fr 1fr;align-items:end;gap:5%;padding:clamp(44px,6vw,90px) 0 48px}
+.cc-site :is(h1,h2,h3){font-family:"Space Grotesk",sans-serif;font-weight:500;letter-spacing:-.07em;line-height:1}
+.cc-site h1{font-size:clamp(50px,6.25vw,90px)}
+.cc-site em{font:1.08em/.9 "Instrument Serif",serif;letter-spacing:-.035em;color:var(--accent)}
+.cc-site p{font-size:clamp(16px,1.32vw,20px);line-height:1.5;max-width:48ch;letter-spacing:-.018em}
+.cc-site section .cc-action{margin-top:24px;padding:14px 23px}
+.cc-site .cc-intro .cc-action{background:#2443e6;color:white}
+.cc-stage{background:#adcfff;padding:4% 7% 0;overflow:hidden;border-radius:22px}
+.cc-stage img{width:100%;border-radius:12px 12px 0 0;box-shadow:0 14px 55px #132c6a42}
+.cc-site section:not(.cc-hero){padding-block:clamp(64px,9vw,132px);border-bottom:1px solid var(--line)}
+.cc-site h2{font-size:clamp(40px,5vw,76px);margin-bottom:22px}
+.cc-examples,.cc-tools,.cc-faq{display:grid;gap:2%;grid-template-columns:repeat(4,1fr)}
+.cc-examples{margin-block:40px 12px}
+.cc-examples a{transition:transform .2s}
+.cc-examples img{border-radius:12px;width:100%}
+.cc-tools{grid-template-columns:repeat(3,1fr);gap:5%;margin-top:64px}
+.cc-tools h3{font-size:26px;letter-spacing:-.045em;margin-bottom:20px}
+.cc-faq{grid-template-columns:1fr 1fr}
+.cc-site details{padding:21px 0;border-block-start:1px solid var(--line)}
+.cc-site summary{font-size:18px;font-weight:550}
+.cc-site details p{margin-top:16px}
+.cc-site footer{padding-block:34px;flex-wrap:wrap}
+.cc-site footer strong{margin-right:auto}
+@media(max-width:900px){
+.cc-site .cc-links{display:none}
+.cc-site .cc-menu{display:grid;place-items:center;min-width:32px}
+.cc-site .cc-links[data-open=true]{display:flex;position:absolute;top:68px;left:0;right:0;padding:24px;z-index:3;flex-wrap:wrap;gap:22px;background:var(--paper);border-bottom:1px solid var(--line)}
+.cc-intro,.cc-tools,.cc-faq{grid-template-columns:1fr;gap:26px}
+.cc-examples{grid-template-columns:1fr 1fr;gap:14px}
+.cc-site .cc-word{font-size:18px;gap:6px}
+.cc-site .cc-action{padding:10px 12px;gap:4px}
+.cc-site nav{gap:8px;height:68px}
+.cc-site h1{font-size:9.5vw}
+.cc-stage{padding:5% 3% 0;border-radius:12px}
+}
+@media(prefers-reduced-motion:no-preference){
+.cc-intro,.cc-stage{animation:cc-arrive .5s ease-out backwards}
+.cc-stage{animation-delay:.12s}
+@keyframes cc-arrive{from{opacity:0;transform:translateY(14px)}}
+}
+.ui-modal-content.cc-workspace{inset:0;width:100%;height:100dvh;max-height:none;transform:none;border:0;border-radius:0;padding:clamp(16px,4vw,64px);background:var(--bg-app)}
+.cc-workspace fieldset{max-width:1280px;margin:auto}
+.cc-workspace article{align-content:start;min-width:0}
+.cc-workspace article button:first-child{overflow:hidden}
+.cc-workspace article button:first-child svg{transition:transform .2s}
+.cc-workspace article button:first-child:hover svg{transform:scale(1.02)}
+.cc-workspace nav{overflow:auto}
+@media(min-width:1050px){
+.cc-workspace fieldset{position:relative;padding-left:225px}
+.cc-workspace nav{position:absolute;left:0;top:88px;width:185px;flex-direction:column;border:0}
+.cc-workspace nav button{text-align:left;font-size:14px;padding:12px}
+}
+
+.cc-demo{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:24px;background:#789dea1f;padding:clamp(20px,4vw,64px);border-radius:18px;margin-top:40px}
+.cc-demo h3{font-size:clamp(26px,3vw,42px);margin-bottom:24px}
+@media(max-width:680px){.cc-demo{grid-template-columns:1fr}}
