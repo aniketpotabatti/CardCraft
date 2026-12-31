@@ -27,4 +27,6 @@ For code changes, also run `npm run lint` and `npm run build`. See [development 
 
 ## Submit the pull request
 
+[GitHub Actions](.github/workflows/pull-request.yml) runs lint, the production build, unit tests, and Playwright in Chromium on each pull request. The jobs run independently on Ubuntu with Node.js 24. To reproduce the lint check locally, run `npm run lint -- --deny-warnings`. Push a new commit to rerun all four checks.
+
 Review `git diff --cached` before committing. Leave local projects, credentials, and test output out of the commit. Push your branch and open a pull request against `main`. Explain how to verify the change and include before-and-after images for visible changes.
