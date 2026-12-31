@@ -76,7 +76,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   const boundNodes = useRef<Record<string, Konva.Node | null>>({});
   const dragStart = useRef<Record<string, { x: number; y: number }>>({});
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; ids: string[]; overlapping?: CanvasLayer[]; target: "layer" | "background" } | null>(null);
-  const [hoverLayer, setHoverLayer] = useState<string>();
+  const [hoverBounds, setHoverBounds] = useState<{ x: number; y: number; width: number; height: number }>();
   const replaceImageInput = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<{ pageId: string; id: string } | undefined>(undefined);
   const [replaceError, setReplaceError] = useState("");
@@ -96,7 +96,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   const [isSpaceDown, setIsSpaceDown] = useState(false);
   const isDraggingPan = useRef(false);
   const panStart = useRef({ x: 0, y: 0 });
-  const prevSlideId = useRef<string | undefined>(undefined);
+  const [prevSlideId, setPrevSlideId] = useState<string>();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -178,20 +178,22 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   const [commentPoint, setCommentPoint] = useState<Point | null>(null);
   const [body, setBody] = useState("");
   const [openPin, setOpenPin] = useState<string | null>(null);
-  useEffect(() => {
+  const [interaction, setInteraction] = useState({ id: slide?.id, activeTool });
+  if (interaction.id !== slide?.id || interaction.activeTool !== activeTool) {
+    setInteraction({ id: slide?.id, activeTool });
     setFrameDraw(null);
     setCommentPoint(null);
     setOpenPin(null);
     setBody("");
-  }, [slide?.id, activeTool]);
+  }
   const [isDragOver, setIsDragOver] = useState(false);
   const [isTextHintHovered, setIsTextHintHovered] = useState(false);
 
   // Reset pan when slide changes. Derived during render instead of resetting
   // state synchronously inside an effect.
-  if (prevSlideId.current !== slide?.id) {
+  if (prevSlideId !== slide?.id) {
     setPan(pagePositions?.get(slide?.id ?? "") ?? { x: 0, y: 0 });
-    prevSlideId.current = slide?.id;
+    setPrevSlideId(slide?.id);
   }
 
   useEffect(() => {
@@ -214,7 +216,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
 
   useEffect(() => {
     if (slide && presentationZoom === undefined) pagePositions?.set(slide.id, pan);
-  }, [slide?.id, pan, presentationZoom, pagePositions]);
+  }, [slide, pan, presentationZoom, pagePositions]);
 
   const presenting = presentationZoom !== undefined;
   const cropWidth = slide && presentationCrop ? Math.min(slide.width, slide.height * presentationCrop) : slide?.width;
@@ -590,8 +592,10 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     { label: "Delete", icon: "delete", danger: true, onSelect: () => deleteLayer(contextMenu.ids) },
   ];
 
-  const hoverBounds = contextMenu && hoverLayer && stageRef.current
-    ? boundNodes.current[hoverLayer]?.getClientRect({ relativeTo: stageRef.current, skipShadow: true }) : undefined;
+  function previewLayer(id?: string) {
+    const stage = stageRef.current;
+    setHoverBounds(id && stage ? boundNodes.current[id]?.getClientRect({ relativeTo: stage, skipShadow: true }) : undefined);
+  }
 
   const setCanvasCursor = (cursor: string) => {
     if (canPan) return;
@@ -1290,7 +1294,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         <button type="button" onClick={() => setCommentPoint(null)}>Cancel</button>
       </form>}
       {hoverBounds && <div aria-hidden="true" className="pointer-events-none absolute z-20 border-2 border-sky-400" style={{ left: offset.x + hoverBounds.x * scale, top: offset.y + hoverBounds.y * scale, width: hoverBounds.width * scale, height: hoverBounds.height * scale }} />}
-      {contextMenu && <ContextMenu onPreview={setHoverLayer} x={contextMenu.x} y={contextMenu.y} actions={menuActions} onClose={() => { setContextMenu(null); setHoverLayer(undefined); }} />}
+      {contextMenu && <ContextMenu onPreview={previewLayer} x={contextMenu.x} y={contextMenu.y} actions={menuActions} onClose={() => { setContextMenu(null); setHoverBounds(undefined); }} />}
       <input ref={replaceImageInput} type="file" accept="image/*" hidden onChange={async event => {
         const file = event.currentTarget.files?.[0], target = replaceTarget.current;
         event.currentTarget.value = "";

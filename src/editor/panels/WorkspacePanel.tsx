@@ -24,9 +24,11 @@ export function FigmaLeftSidebar({ onOpenPage, active, onExportSection }: { onEx
   const results = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const term = query.trim().toLowerCase();
-  useEffect(() => {
+  const [lastSelection, setLastSelection] = useState(selected);
+  if (lastSelection !== selected) {
+    setLastSelection(selected);
     if (selected.length) setLayersCollapsed(false);
-  }, [selected]);
+  }
   const reveal = (pageId: string, layerId?: string) => {
     const state = useEditorStore.getState();
     state.selectSlide(pageId);
@@ -287,13 +289,16 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
   const selectLayers = useEditorStore(state => state.selectLayers);
   const filtered = orderedLayers(layers, true).filter(layer => !frameAncestors(layer, byId).some(parent => collapsed.has(parent.id)));
 
+  const [revealed, setRevealed] = useState({ selected, page: slide?.id });
+  if (revealed.selected !== selected || revealed.page !== slide?.id) {
+    setRevealed({ selected, page: slide?.id });
+    const parents = selected.flatMap(id => byId.has(id) ? frameAncestors(byId.get(id)!, byId) : []);
+    if (parents.some(parent => collapsed.has(parent.id))) {
+      setCollapsed(new Set([...collapsed].filter(id => !parents.some(parent => parent.id === id))));
+    }
+  }
   useEffect(() => {
-    if (!selected.length) return;
-    const lookup = new Map(layers.map(layer => [layer.id, layer]));
-    const parents = selected.flatMap(id => lookup.has(id) ? frameAncestors(lookup.get(id)!, lookup) : []);
-    setCollapsed(previous => parents.some(parent => previous.has(parent.id))
-      ? new Set([...previous].filter(id => !parents.some(parent => parent.id === id))) : previous);
-    pending.current = true;
+    if (selected.length) pending.current = true;
   }, [selected, slide?.id]);
   useEffect(() => {
     if (!visible || !pending.current) return;

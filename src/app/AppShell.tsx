@@ -8,7 +8,7 @@ import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
 import { BackupPreview } from "../editor/panels/BackupPreview";
-import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { ShareMenu } from "../editor/panels/ShareMenu";
 import { Inspector, PrototypeInspector } from "../editor/panels/Inspector";
@@ -227,8 +227,10 @@ export function AppShell({route}:{route:string}) {
   });
   const ink = isInk(activeTool) ? activeTool : "pen";
   const [boardMode, changeMode] = useState(true);
-  const pagePositions = useMemo(() => new Map<string, { x: number; y: number }>(), [project.id]);
-  const boardPan = useRef({ x: 0, y: 0 });
+  const [viewport, setViewport] = useState(() => ({ id: project.id, positions: new Map<string, { x: number; y: number }>() }));
+  if (viewport.id !== project.id) setViewport({ id: project.id, positions: new Map() });
+  const pagePositions = viewport.positions;
+  const [boardPan, setBoardPan] = useState({ x: 0, y: 0 });
   const modes = useRef({ board: true, boardZoom: 1, pageZoom: 1 });
   const setBoardMode = useCallback((value: boolean | ((old: boolean) => boolean)) => {
     const m = modes.current;
@@ -290,25 +292,7 @@ export function AppShell({route}:{route:string}) {
     useEditorStore.getState().setCleanView(true);
   };
 
-  const prepareCanvasForExport = useCallback(async () => {
-    const returnToInfiniteCanvas = boardMode;
-    if (returnToInfiniteCanvas) setBoardMode(false);
-    try {
-      await new Promise<void>((resolve, reject) => {
-      let frames = 0;
-      const waitForStage = () => {
-        if (getStudioStage()) { resolve(); return; }
-        if (frames++ > 180) { reject(new Error("The page editor did not become ready for export.")); return; }
-        requestAnimationFrame(waitForStage);
-      };
-      waitForStage();
-      });
-    } catch (error) {
-      if (returnToInfiniteCanvas) setBoardMode(true);
-      throw error;
-    }
-    return returnToInfiniteCanvas ? () => setBoardMode(true) : undefined;
-  }, [boardMode]);
+  const prepareCanvasForExport = usePrepareCanvasForExport(boardMode, setBoardMode);
 
   const focusRail = (panel: WorkspacePanelId) => {
     document.querySelector<HTMLButtonElement>(`[data-workspace-rail="${panel}"]`)?.focus({ preventScroll: true });
@@ -480,7 +464,7 @@ export function AppShell({route}:{route:string}) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [setActiveTool, setBoardMode]);
 
   useEffect(() => {
     const onFocusShortcut = (event: KeyboardEvent) => {
@@ -514,6 +498,7 @@ export function AppShell({route}:{route:string}) {
     };
   }, [inspectorUserMenuOpen, presentMenuOpen]);
 
+  const exitPreview = useEffectEvent(closePreview);
   useEffect(() => {
     if (!preview) return;
     const onPreviewKeyDown = (event: KeyboardEvent) => {
@@ -521,7 +506,7 @@ export function AppShell({route}:{route:string}) {
       if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "")) return;
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
           document.querySelector('[role="dialog"][data-state="open"]')) return;
-      if (event.key === "Escape") closePreview();
+      if (event.key === "Escape") exitPreview();
       else if (event.key === "+" || event.key === "=") changePreviewZoom(1);
       else if (event.key === "-") changePreviewZoom(-1);
       else if (event.key === "0") setPreviewZoom(1);
@@ -789,7 +774,10 @@ export function AppShell({route}:{route:string}) {
     }
   });
   useEffect(() => {
-    if (hydrated) enterRoute();
+    if (!hydrated) return;
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) enterRoute(); });
+    return () => { cancelled = true; };
   }, [route, hydrated]);
 
   const removeSavedProject = async (savedProject: Project) => {
@@ -1137,7 +1125,7 @@ export function AppShell({route}:{route:string}) {
             }}>
             <div style={{backgroundColor: preview ? undefined : canvasColor}} className="h-full w-full overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)]/35 shadow-2xl backdrop-blur-xs">
               {boardMode && !preview ? (
-                <BoardView memory={boardPan} zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
+                <BoardView pan={boardPan} setPan={setBoardPan} zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
               ) : (
                 <Suspense
                   fallback={
@@ -1544,3 +1532,24 @@ export function AppShell({route}:{route:string}) {
   );
 }
 
+
+function usePrepareCanvasForExport(boardMode: boolean, setBoardMode: (board: boolean) => void) {
+  return useCallback(async () => {
+    if (boardMode) setBoardMode(false);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let frames = 0;
+        const waitForStage = () => {
+          if (getStudioStage()) { resolve(); return; }
+          if (frames++ > 180) { reject(new Error("The page editor did not become ready for export.")); return; }
+          requestAnimationFrame(waitForStage);
+        };
+        waitForStage();
+      });
+    } catch (error) {
+      if (boardMode) setBoardMode(true);
+      throw error;
+    }
+    return boardMode ? () => setBoardMode(true) : undefined;
+  }, [boardMode, setBoardMode]);
+}

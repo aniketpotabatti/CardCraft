@@ -1,22 +1,20 @@
 import { useViewport } from "./useViewport";
 import { pageName } from "../../model/names";
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { ArrowUpRight, Move } from "lucide-react";
 import { SlidePreview } from "../panels/SlidePreview";
 import { useEditorStore } from "../../model/store";
 
-export function BoardView({ zoom, onOpenPage, memory }: { memory: {current: {x:number; y:number}}; zoom: number; onOpenPage: () => void }) {
+export function BoardView({ zoom, onOpenPage, pan, setPan }: { pan: { x: number; y: number }; setPan: React.Dispatch<React.SetStateAction<{ x: number; y: number }>>; zoom: number; onOpenPage: () => void }) {
   const project = useEditorStore((state) => state.project);
   const selectedId = useEditorStore((state) => state.selectedSlideId);
   const selectSlide = useEditorStore((state) => state.selectSlide);
-  const [pan, setPan] = useState(memory.current);
   const dragStart = useRef<{ id: number; x: number; y: number; panX: number; panY: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
 
   const root = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   useViewport(root, setPan, grid);
-  useEffect(() => { memory.current = pan; }, [memory, pan]);
   const columns = Math.ceil(Math.sqrt(project.slides.length));
   return <div ref={root}
     aria-label="Infinite canvas"
@@ -37,8 +35,7 @@ export function BoardView({ zoom, onOpenPage, memory }: { memory: {current: {x:n
         suppressClick.current = true;
         event.currentTarget.setPointerCapture(event.pointerId);
       }
-      memory.current = { x: start.panX + x, y: start.panY + y };
-      setPan(memory.current);
+      setPan({ x: start.panX + x, y: start.panY + y });
     }}
     onPointerUp={() => { dragStart.current = null; }}
     onPointerCancel={() => { dragStart.current = null; }}

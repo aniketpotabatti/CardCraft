@@ -3,17 +3,17 @@ import type { Paint, ShapeLayer } from "../../model/types";
 import type { AssetInfo } from "../../model/store";
 import { createPortal } from "react-dom";
 import { beginSliderDrag, applySliderChange } from "../../model/slider-history";
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Pipette, Plus, Search, Sparkles, X } from "lucide-react";
 import { Button, Field, Input, Range } from "../../app/ui";
 import { AngleWheel } from "../overlays/AngleWheel";
 import type { Background } from "../../model/types";
 
-function useInspectorPopover(root: React.RefObject<HTMLDivElement | null>, anchor: HTMLButtonElement, onClose: () => void) {
+function useInspectorPopover(rootRef: React.RefObject<HTMLDivElement | null>, anchor: HTMLButtonElement, onClose: () => void) {
   const close = useRef(onClose);
   useLayoutEffect(() => { close.current = onClose; }, [onClose]);
   useLayoutEffect(() => {
-    const panel = root.current;
+    const panel = rootRef.current;
     if (!panel) return;
     const place = () => {
       const rect = anchor.getBoundingClientRect();
@@ -49,7 +49,7 @@ function useInspectorPopover(root: React.RefObject<HTMLDivElement | null>, ancho
       listeners.abort();
       if (panel.contains(document.activeElement)) anchor.focus({ preventScroll: true });
     };
-  }, [anchor, root]);
+  }, [anchor, rootRef]);
 }
 
 export function ColorPickerPopover({ kind, paint, anchor, colors, projectColors, brandColors, assets, registerAsset, sources, onClose, onAddColor, onPatch }: {
@@ -80,11 +80,13 @@ export function ColorPickerPopover({ kind, paint, anchor, colors, projectColors,
   const [format, setFormat] = useState<ColorFormat>("HEX");
   const [manualColor, setManualColor] = useState<string>();
 
-  useEffect(() => {
+  const [source, setSource] = useState({ color, alpha });
+  if (source.color !== color || source.alpha !== alpha) {
+    setSource({ color, alpha });
     setHsl(hexToHsv(color));
     setHex(color.toUpperCase());
     setOpacity(Math.round(alpha * 100));
-  }, [color, alpha]);
+  }
 
   useInspectorPopover(root, anchor, onClose);
 
