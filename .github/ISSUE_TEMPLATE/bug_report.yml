@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible problem in CardCraft.
+body:
+  - type: markdown
+    attributes:
+      value: Use sample content. Remove keys, private assets, and review links before posting.
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, version, and operating system
+      placeholder: Chrome 140 on Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the starting project, canvas size, and any relevant export settings.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include any error text or a screenshot with sensitive details removed.
+    validations:
+      required: true
