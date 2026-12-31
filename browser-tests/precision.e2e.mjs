@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
 
-async function editor(page) {
-  await page.goto("/#/editor");
+async function editor(page, { reload = false } = {}) {
+  if (reload) await page.reload();
+  else await page.goto("/#/editor");
   await page.getByText("Saved", { exact: true }).first().waitFor();
   await page.getByRole("button", {name:"Page 1", exact:true}).and(page.locator('[aria-roledescription="sortable"]')).click();
   await page.keyboard.press("v");
@@ -40,7 +41,9 @@ test("wheel navigation, Space, fit and persistent ruler guides", async ({page}) 
   }
   await expect(page.getByTitle("Drag guide outside page to remove")).toHaveCount(2);
   await page.getByText("Saved",{exact:true}).first().waitFor();
-  await editor(page);
+  // Navigating to the same hash can leave the existing editor mounted.
+  await editor(page, { reload: true });
+  await expect(page.getByTitle("Toggle rulers")).toHaveAttribute("aria-pressed", "false");
   await page.getByTitle("Toggle rulers").click();
   await expect(page.getByTitle("Drag guide outside page to remove")).toHaveCount(2);
 });
