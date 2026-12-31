@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { drawingBounds, isInk, isOutline, vectorPath, type DrawingTool, type Point } from "../../model/drawing";
 import { useEditorStore } from "../../model/store";
 
@@ -17,16 +17,17 @@ export function DrawingSurface({ tool, scale, style }: { tool: DrawingTool; scal
     update([]);
     if (!isInk(tool)) useEditorStore.getState().setActiveTool("move");
   }
+  const finishPen = useEffectEvent(() => finish(live.current));
   useEffect(() => {
     if (!pen) return;
     const key = (e: KeyboardEvent) => {
       if (e.key === "Enter" && live.current.length > 1 && !(e.target as HTMLElement)?.closest("input,textarea,select")) {
-        e.preventDefault(); finish(live.current);
+        e.preventDefault(); finishPen();
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [pen, style]);
+  }, [pen]);
   function at(e: React.PointerEvent<SVGSVGElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     return { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale };

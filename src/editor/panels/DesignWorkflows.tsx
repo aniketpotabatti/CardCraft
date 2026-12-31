@@ -20,8 +20,8 @@ export function DesignWorkflows({close}:{close:()=>void}) {
   const pages=project.slides;
   const current=Math.max(0,pages.findIndex(p=>p.id===active));
   const plan=useMemo(()=>prepare(task,pages,current,selected,brief),[task,pages,current,selected,brief]);
-  const pending=useRef(plan);
-  const stale=pending.current!==plan;
+  const [pending,setPending]=useState(plan);
+  const stale=pending!==plan;
   const input=plan.input.replaceAll(readGeminiKey() || "\u0000","[API key removed]");
   useEffect(()=>()=>controller.current?.abort(),[]);
   function discard() {
@@ -34,7 +34,7 @@ export function DesignWorkflows({close}:{close:()=>void}) {
     const key=readGeminiKey();
     if (!key) return setError("Use + in the assistant to enter your Gemini API key.");
     discard();
-    pending.current=plan;
+    setPending(plan);
     const request=new AbortController();
     controller.current=request;
     setBusy(true);

@@ -136,7 +136,7 @@ export function isLayer(value: unknown): value is Layer {
     if (!optionalFinite(value, "paragraphGap", 0, 10000) || !optionalFinite(value, "indent", 0, 10000)
       || !optionalFinite(value, "curve", -100, 100) || !optionalFinite(value, "fitHeight", 1, 100000)
       || (value.list !== undefined && value.list !== "bullet" && value.list !== "number")
-      || (value.textPath !== undefined && (!hasText(value.textPath, 100000) || !/^M[MLCQZ0-9., eE+\-]+$/.test(value.textPath)))
+      || (value.textPath !== undefined && (!hasText(value.textPath, 100000) || !/^M[MLCQZ0-9., eE+-]+$/.test(value.textPath)))
       || (value.highlight !== undefined && !hasText(value.highlight, 32))
       || (value.styleName !== undefined && !hasText(value.styleName, 80))) return false;
     if (value.spans !== undefined) {
