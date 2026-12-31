@@ -1,0 +1,40 @@
+import { expect, test } from "@playwright/test";
+
+test("smart resize reviews independent copies and undoes the batch", async ({page}) => {
+  await page.goto("/#/editor");
+  await page.getByText("Saved",{exact:true}).first().waitFor();
+  await page.keyboard.press("v");
+  await page.locator(".konvajs-content").waitFor();
+  const original=await page.evaluate(async()=>{
+    const {useEditorStore}=await import("/src/model/store.ts");
+    useEditorStore.getState().addText("A headline that wraps across the page");
+    return useEditorStore.getState().project.slides[0];
+  });
+  await page.getByRole("button",{name:/Command palette/}).click();
+  await page.getByRole("textbox",{name:"Search commands"}).fill("Resize into formats");
+  await page.getByRole("button",{name:/Resize into formats/i}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(9);
+  for(const box of await dialog.getByRole("checkbox").all()) await box.check();
+  await dialog.getByLabel("Custom width").fill("0");
+  await dialog.getByText("Preview pages").click();
+  await expect(dialog.getByRole("alert")).toContainText("whole dimensions");
+  await dialog.getByLabel("Custom width").fill("777");
+  await dialog.getByText("Preview pages").click();
+  await expect(dialog.getByText("9 pages ready")).toBeVisible();
+  const select=dialog.getByLabel("Review format");
+  await select.selectOption("8");
+  await dialog.getByLabel("Font size").fill("55");
+  await dialog.getByLabel("Font size").press("Enter");
+  await select.selectOption("0");
+  await select.selectOption("8");
+  await expect(dialog.getByLabel("Font size")).toHaveValue("55");
+  await dialog.getByText("Add 9 pages").click();
+  const slides=await page.evaluate(async()=>(await import("/src/model/store.ts")).useEditorStore.getState().project.slides);
+  expect(slides[0]).toEqual(original);
+  expect(new Set(slides.map(p=>p.id)).size).toBe(10);
+  expect(slides[9]).toMatchObject({aspect:"custom",width:777,height:1080});
+  expect(slides[9].layers.find(l=>l.type==="text").fontSize).toBe(55);
+  await page.keyboard.press("Control+z");
+  await expect.poll(()=>page.evaluate(async()=>(await import("/src/model/store.ts")).useEditorStore.getState().project.slides.length)).toBe(1);
+});

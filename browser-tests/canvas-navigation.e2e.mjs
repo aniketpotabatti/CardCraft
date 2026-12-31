@@ -1,0 +1,30 @@
+import { expect, test } from "@playwright/test";
+
+test("drag a preview to pan and use the page switcher to open a page", async ({ page }) => {
+  await page.goto("/#/editor");
+  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByRole("button", { name: "Add page", exact: true }).click();
+  const canvasButton = page.getByRole("button", { name: "Toggle infinite canvas" });
+  if (await canvasButton.getAttribute("aria-pressed") === "false") await canvasButton.click();
+  await expect(page.getByRole("button", { name: "Hand (H)" })).toHaveAttribute("aria-pressed", "true");
+  const board = page.getByLabel("Infinite canvas", { exact: true });
+  const card = board.locator("article button").first();
+  const selected = await card.getAttribute("aria-pressed");
+  const bounds = await card.boundingBox();
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 75, y + 35, { steps: 8 });
+  await page.mouse.up();
+  expect(Math.abs((await card.boundingBox()).x - bounds.x - 75)).toBeLessThan(8);
+  await expect(card).toHaveAttribute("aria-pressed", selected);
+  expect(await page.evaluate(() => window.getSelection().toString())).toBe("");
+  await page.getByRole("button", { name: "Switch page" }).click();
+  await page.getByRole("menuitem", { name: /2\. Page 2/ }).click();
+  await expect(page.getByLabel("Canvas workspace")).toBeVisible();
+  await expect(page.getByText("Page 2 of 2", { exact: true })).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(page.getByRole("button", { name: "Hand (H)" })).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("v");
+  await expect(page.getByRole("button", { name: "Move (V)" })).toHaveAttribute("aria-pressed", "true");
+});
