@@ -30,6 +30,7 @@ test("File reveals nested canvas selections and Assets preserves category, searc
   await page.getByRole("button", { name: "Collapse frame", exact: true }).click();
   await expect(page.getByRole("button", { name: "Nested Card", exact: true })).toHaveCount(0);
   const canvas = page.locator(".konvajs-content");
+  await page.getByLabel("Canvas workspace").focus();
   const area = await canvas.boundingBox();
   await page.mouse.move(area.x + area.width * 0.3, area.y + area.height * 0.32);
   await page.keyboard.down("Space");
@@ -37,8 +38,8 @@ test("File reveals nested canvas selections and Assets preserves category, searc
   await page.mouse.move(area.x + area.width * 0.3 + 39, area.y + area.height * 0.32 + 24);
   await page.mouse.up();
   await page.keyboard.up("Space");
+  await expect.poll(async () => (await canvas.boundingBox()).x).toBeGreaterThan(area.x + 25);
   const panned = await canvas.boundingBox();
-  expect(panned.x).toBeGreaterThan(area.x + 25);
   await page.keyboard.down("Control");
   await page.mouse.click(panned.x + panned.width * 0.33, panned.y + panned.height * 0.27);
   await page.keyboard.up("Control");
