@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a change to a CardCraft workflow.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to create?
+      description: Describe your current steps and where you get stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful result look like?
+      placeholder: When I resize a carousel, I want the same logo margin on every slide.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle this today?
+      description: Include any workaround and its limitations.

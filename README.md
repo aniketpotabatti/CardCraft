@@ -143,6 +143,8 @@ Playwright uses port `5198` by default. Set `CARDCRAFT_TEST_PORT` if it is occup
 
 ## Contributing
 
+See the [contributor guide](CONTRIBUTING.md) for how to reproduce a bug, choose checks, and prepare a pull request.
+
 [Open an issue](https://github.com/aniketpotabatti/CardCraft/issues) with reproduction steps, browser version, and expected behavior. For visual bugs, include a screenshot or a small project with sensitive content removed.
 
 For a pull request, keep the change focused, add a regression test where practical, and report the checks you ran. Include before-and-after screenshots for interface changes.
