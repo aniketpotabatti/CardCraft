@@ -6,6 +6,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+/build-out.txt
+/lint-out.txt
 
 node_modules
 dist
@@ -23,6 +25,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+# Playwright reports and named local runs (--output=test-results-<name>)
 test-results/
+/test-results-*/
 playwright-report/
+
+# Local tools and planning files
 .agents/
