@@ -56,7 +56,8 @@ function getTextHintColor(slide: Slide) {
   return (r * 0.299 + g * 0.587 + b * 0.114) > 0.62 ? "#334155" : "#F8FAFC";
 }
 
-export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presentationZoom, presentationCrop, presentationGuides }: {
+export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype, presentationZoom, presentationCrop, presentationGuides }: {
+  snapshot?: import("../../export/offscreen").RenderSnapshot;
   pagePositions?: Map<string, { x: number; y: number }>;
   stroke: StrokeStyle;
   onFollowPrototype?: (id: string, transition?: PrototypeTransition) => void;
@@ -125,9 +126,11 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     };
   }, [isSpaceDown]);
 
-  const project = useEditorStore((s) => s.project);
+  const liveProject = useEditorStore((s) => s.project);
+  const project = snapshot?.project ?? liveProject;
   const loadedProjectFonts = useEditorStore(state => state.loadedProjectFonts);
-  const slide = useEditorStore((s) => activeSlide(s));
+  const liveSlide = useEditorStore((s) => activeSlide(s));
+  const slide = snapshot?.slide ?? liveSlide;
   const renderLayers = useMemo(() => {
     const layers = slide?.layers ?? [];
     const byId = new Map(layers.map(layer => [layer.id, layer]));
@@ -143,10 +146,14 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     [slide, selectedIds],
   );
   const cleanView = useEditorStore((s) => s.cleanView);
-  const exporting = useEditorStore((s) => s.exporting);
-  const assets = useEditorStore((s) => s.assets);
-  const paintMedia = usePaintMedia(slide, assets, cleanView && !exporting, () => stageRef.current?.batchDraw());
-  const resolvedTone = useEditorStore((s) => s.resolvedTone);
+  const liveExporting = useEditorStore((s) => s.exporting);
+  const exporting = Boolean(snapshot) || liveExporting;
+  const liveAssets = useEditorStore((s) => s.assets);
+  const assets = snapshot?.assets ?? liveAssets;
+  const liveMedia = usePaintMedia(snapshot ? undefined : slide, assets, cleanView && !exporting, () => stageRef.current?.batchDraw());
+  const paintMedia = snapshot?.media ?? liveMedia;
+  const liveResolvedTone = useEditorStore((s) => s.resolvedTone);
+  const resolvedTone = snapshot?.tone ?? liveResolvedTone;
   const selectLayer = useEditorStore((s) => s.selectLayer);
   const selectSlide = useEditorStore((s) => s.selectSlide);
   const selectLayers = useEditorStore((s) => s.selectLayers);
@@ -222,7 +229,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   const cropWidth = slide && presentationCrop ? Math.min(slide.width, slide.height * presentationCrop) : slide?.width;
   const cropHeight = slide && presentationCrop ? Math.min(slide.height, slide.width / presentationCrop) : slide?.height;
   const baseScale = cropWidth && cropHeight ? Math.min(size.w / cropWidth, size.h / cropHeight, 1) : 1;
-  const scale = baseScale * (presentationZoom ?? zoom);
+  const scale = snapshot ? 1 : baseScale * (presentationZoom ?? zoom);
   const stageW = cropWidth ? cropWidth * scale : size.w;
   const stageH = cropHeight ? cropHeight * scale : size.h;
   const offset = {
@@ -238,9 +245,10 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   }, [presentationZoom, presenting, stageW, stageH, size.w, size.h]);
 
   useEffect(() => {
+    if (snapshot) return;
     setStudioStage(stageRef.current);
     return () => setStudioStage(null);
-  }, [stageW, stageH]);
+  }, [stageW, stageH, snapshot]);
 
   const hideUi = cleanView || exporting;
   useViewport(wrapRef, setPan, undefined, presenting || exporting);
@@ -270,10 +278,10 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   const brandName = watermark?.brandName?.trim();
   const socialHandle = watermark?.socialHandle?.trim();
   const customWatermark = Boolean(brandName || socialHandle);
-  const [logoCanvas, setLogoCanvas] = useState<HTMLCanvasElement | undefined>();
+  const [liveLogo, setLogoCanvas] = useState<HTMLCanvasElement | undefined>();
 
   useEffect(() => {
-    if (!watermark?.enabled || customWatermark) return;
+    if (snapshot || !watermark?.enabled || customWatermark) return;
     const svg = resolvedTone === "light" ? project.brand.logoLight : project.brand.logoDark;
     let cancelled = false;
     void rasterizeSvg(svg, watermark.size, 2).then((canvas) => {
@@ -282,9 +290,10 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     return () => {
       cancelled = true;
     };
-  }, [project.brand.logoDark, project.brand.logoLight, resolvedTone, customWatermark, watermark?.enabled, watermark?.size]);
+  }, [snapshot, project.brand.logoDark, project.brand.logoLight, resolvedTone, customWatermark, watermark?.enabled, watermark?.size]);
 
   useEffect(() => {
+    if (snapshot) return;
     if (!slide || !watermark?.enabled || watermark.tone !== "auto") {
       if (watermark && watermark.tone !== "auto") {
         setResolvedTone(watermark.tone);
@@ -306,6 +315,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   }, [
     setResolvedTone,
     slide,
+    snapshot,
     watermark,
     customWatermark,
     watermark?.enabled,
@@ -767,7 +777,8 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     <SlottedImage
       key={layer.id}
       layer={layer}
-      url={assets[layer.assetId]?.url}
+      decoded={snapshot?.media.get(layer.assetId)}
+      url={snapshot ? undefined : assets[layer.assetId]?.url}
       videoUrl={cleanView && !exporting && layer.videoAssetId ? assets[layer.videoAssetId]?.url : undefined}
       hideUi={hideUi}
       blend={blend}
@@ -886,6 +897,173 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
     }
     return [...(children.get(undefined) ?? []).map(render), ...renderLayers.filter(layer => layer.visible !== false && !visited.has(layer.id)).map(render)];
   };
+
+  const logoCanvas = snapshot?.logo ?? liveLogo;
+  const canvas = (
+        <Stage
+          name={slide.id}
+          ref={snapshot?.ref ?? stageRef}
+          width={stageW}
+          height={stageH}
+          x={presentationCrop ? (stageW - slide.width * scale) / 2 : 0}
+          y={presentationCrop ? (stageH - slide.height * scale) / 2 : 0}
+          scaleX={scale}
+          scaleY={scale}
+          onPointerDown={(event) => {
+            if (!hideUi && !canPan && event.evt.button === 0 && (event.target === event.target.getStage() || event.target.findAncestor(".page-background", true))) {
+              selectLayer(null);
+              setEditingId(null);
+            }
+          }}
+          onWheel={onWheel}
+          onContextMenu={onContextMenu}
+        >
+          <Layer>
+            {slide.backgroundVisible !== false && hasShadow(slide) && <Rect x={0} y={0} width={slide.width} height={slide.height} cornerRadius={slide.cornerRadius} fill={bg.kind === "solid" ? bg.color : bg.kind === "gradient" ? bg.from : "#27272a"} shadowColor={slide.shadowColor ?? "#000000"} shadowBlur={slide.shadow} shadowOpacity={slide.shadowOpacity ?? 0.32} shadowOffsetX={slide.shadowOffsetX ?? 0} shadowOffsetY={slide.shadowOffsetY ?? (slide.shadow ?? 0) * 0.35} listening={false} />}
+            <Group id="bg-layers" clipX={slide.clipContent === false ? undefined : 0} clipY={slide.clipContent === false ? undefined : 0} clipWidth={slide.clipContent === false ? undefined : slide.width} clipHeight={slide.clipContent === false ? undefined : slide.height}>
+              <Group name="page-background" visible={slide.backgroundVisible !== false}>
+              {bg.kind === "solid" && (
+                <Rect
+                  width={slide.width}
+                  height={slide.height}
+                  fill={withAlpha(bg.color, bg.opacity ?? 1)}
+                  cornerRadius={slide.cornerRadius}
+                />
+              )}
+              {bg.kind === "gradient" && (
+                <Rect
+                  width={slide.width}
+                  height={slide.height}
+                  cornerRadius={slide.cornerRadius}
+                  fillLinearGradientStartPoint={{
+                    x: 0,
+                    y: 0,
+                  }}
+                  fillLinearGradientEndPoint={{
+                    x: Math.cos((gradientStops(slide)!.angle * Math.PI) / 180) * slide.width,
+                    y: Math.sin((gradientStops(slide)!.angle * Math.PI) / 180) * slide.height,
+                  }}
+                  fillLinearGradientColorStops={[0, gradientStops(slide)!.from, 1, gradientStops(slide)!.to]}
+                />
+              )}
+              {bg.kind === "image" && (
+                <BackgroundImage slide={slide} decoded={snapshot?.media.get(bg.assetId)} url={snapshot ? undefined : assets[bg.assetId]?.url} scale={scale} onCrop={(crop) => updateSlide({ background: { ...bg, crop } })} />
+              )}
+              </Group>
+
+
+              {!hideUi && !editingId && !slide.layers.some((layer) => isTextLayer(layer) && layer.visible !== false && layer.text.trim()) && (
+                <Text
+                  x={slide.padding}
+                  y={slide.height * 0.42}
+                  width={slide.width - slide.padding * 2}
+                  name="editor-overlay"
+                  text="Click to add your text"
+                  fontFamily={project.brand.defaultFont}
+                  fontSize={36}
+                  fontStyle="500"
+                  align="center"
+                  fill={getTextHintColor(slide)}
+                  opacity={isTextHintHovered ? 0.88 : 0.42}
+                  listening
+                  onMouseEnter={(event) => { setIsTextHintHovered(true); event.target.getStage()?.container().style.setProperty("cursor", "text"); }}
+                  onMouseLeave={(event) => { setIsTextHintHovered(false); event.target.getStage()?.container().style.setProperty("cursor", "default"); }}
+                  onClick={beginTextFromHint}
+                  onTap={beginTextFromHint}
+                />
+              )}
+              {renderTree()}
+            </Group>
+            {slide.watermark.enabled && customWatermark && (
+              <Group x={wmBox.x} y={wmBox.y} opacity={slide.watermark.opacity} listening={false} name="creator-watermark">
+                {[{ text: brandName, size: 0.105, bold: true }, { text: socialHandle, size: 0.073, bold: false }]
+                  .filter(line => line.text).map((line, index) => (
+                    <Text key={line.bold ? "brand" : "handle"} text={line.text} width={wmBox.w}
+                      y={index * wmBox.w * 0.135} align={watermarkAlign} wrap="none" ellipsis
+                      fontFamily="Inter" fontSize={Math.min(wmBox.w * line.size, wmBox.w / ((line.text?.length ?? 1) * 0.65))}
+                      fontStyle={line.bold ? "bold" : "normal"} fill={resolvedTone === "light" ? "#ffffff" : "#111111"} />
+                  ))}
+              </Group>
+            )}
+            {slide.watermark.enabled && !customWatermark && logoCanvas && (
+              <KonvaImage
+                image={logoCanvas}
+                x={wmBox.x}
+                y={wmBox.y}
+                width={wmBox.w}
+                height={wmBox.h}
+                opacity={slide.watermark.opacity}
+                listening={false}
+              />
+            )}
+            {paintsFor(slide, "strokes").some(paint => paint.visible) && (slide.strokeWidth ?? 1) > 0 && (() => {
+              const width = slide.strokeWidth ?? 1;
+              const area = { x: 0, y: 0, width: Math.max(1, slide.width - width), height: Math.max(1, slide.height - width) };
+              return <Rect x={width / 2} y={width / 2} width={area.width} height={area.height}
+                cornerRadius={slide.cornerRadius} fillEnabled={false} stroke={slide.stroke ?? "#000000"} strokeWidth={width}
+                sceneFunc={paintScene([], paintsFor(slide, "strokes"), area, paintMedia, patternSource)} listening={false} />;
+            })()}
+            {!hideUi && selectedLayers.length === 1 && isShapeLayer(selectedLayers[0]) && activeGradient && (
+              <GradientHandles layer={selectedLayers[0]} scale={scale} paint={activeGradient.paint} slot={activeGradient.slot} />
+            )}
+            {!hideUi && guides.x != null && (
+              <Line name="editor-overlay" points={[guides.x, 0, guides.x, slide.height]} stroke="#6ea8fe" strokeWidth={1 / scale} dash={[6, 4]} />
+            )}
+            {!hideUi && guides.y != null && (
+              <Line points={[0, guides.y, slide.width, guides.y]} stroke="#6ea8fe" strokeWidth={1 / scale} dash={[6, 4]} />
+            )}
+            {!hideUi && [slide, ...renderLayers.filter(isFrame).filter(frame => frame.visible !== false)].flatMap(target => (target.layoutGuides ?? []).map(guide => ({target, guide}))).filter(({ guide }) => guide.visible).map(({ target, guide }) => {
+              const elements = [] as ReactNode[];
+              const color = guide.color;
+              if (guide.type === "grid") {
+                const step = Math.max(1, guide.size);
+                for (let x = 0; x <= target.width && x / step <= 200; x += step) elements.push(<Line key={`x-${x}`} points={[x, 0, x, target.height]} stroke={color} opacity={guide.opacity} strokeWidth={1 / scale} />);
+                for (let y = 0; y <= target.height && y / step <= 200; y += step) elements.push(<Line key={`y-${y}`} points={[0, y, target.width, y]} stroke={color} opacity={guide.opacity} strokeWidth={1 / scale} />);
+              } else {
+                const horizontal = guide.type === "columns";
+                const extent = horizontal ? target.width : target.height;
+                const count = Math.max(1, Math.min(100, Math.round(guide.count)));
+                const totalGutter = guide.gutter * (count - 1);
+                const track = Math.max(0, (extent - guide.margin * 2 - totalGutter) / count);
+                for (let index = 0; index < count; index += 1) {
+                  const start = guide.margin + index * (track + guide.gutter);
+                  elements.push(<Rect key={index} x={horizontal ? start : 0} y={horizontal ? 0 : start}
+                    width={horizontal ? track : target.width} height={horizontal ? target.height : track}
+                    fill={color} opacity={guide.opacity} />);
+                }
+              }
+              return <Group key={target.id + guide.id} name="layout-guide" listening={false} {...("x" in target ? { x: target.x + (target.flipX ? target.width : 0), y: target.y + (target.flipY ? target.height : 0), rotation: target.rotation, scaleX: target.flipX ? -1 : 1, scaleY: target.flipY ? -1 : 1 } : {})}>{elements}</Group>;
+            })}
+            {!hideUi && showSafeGuides && (
+              <Group name="editor-overlay" listening={false}>
+                <Rect x={safeBounds.x} y={safeBounds.y} width={safeBounds.width} height={safeBounds.height} stroke="#34d399" strokeWidth={2 / scale} dash={[12 / scale, 8 / scale]} />
+                <Text x={safeBounds.x} y={safeBounds.y - 30 / scale} text={safeBounds.label.toUpperCase()} fontSize={18 / scale} fontFamily="Inter" fill="#34d399" />
+              </Group>
+            )}
+            {!hideUi && selectedLayers.length === 1 && isShapeLayer(selectedLayers[0]) && selectedLayers[0].visible !== false && (
+              <VectorSelection layer={selectedLayers[0]} scale={scale} />
+            )}
+            {!hideUi && (
+              <Transformer
+                ref={trRef}
+                borderStroke="#0c8ce9"
+                anchorStroke="#0c8ce9"
+                anchorFill="#ffffff"
+                anchorSize={8}
+                anchorCornerRadius={1}
+                anchorStrokeWidth={1.5}
+                rotateEnabled
+                onTransformEnd={onTransformerEnd}
+                enabledAnchors={["middle-left", "middle-right", "top-left", "top-right", "bottom-left", "bottom-right"]}
+                boundBoxFunc={(oldBox, newBox) => (newBox.width < 20 ? oldBox : newBox)}
+              />
+            )}
+            {!hideUi && selectedShape?.autoLayout && selectedShape.visible !== false && !locked(selectedShape) &&
+              <LayoutHandles frame={selectedShape} layers={slide.layers} scale={scale}/>}
+          </Layer>
+        </Stage>
+  );
+  if (snapshot) return canvas;
 
   return (
     <div
@@ -1071,168 +1249,7 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
         className="absolute"
         style={{ left: offset.x, top: offset.y, width: stageW, height: stageH }}
       >
-        <Stage
-          name={slide.id}
-          ref={stageRef}
-          width={stageW}
-          height={stageH}
-          x={presentationCrop ? (stageW - slide.width * scale) / 2 : 0}
-          y={presentationCrop ? (stageH - slide.height * scale) / 2 : 0}
-          scaleX={scale}
-          scaleY={scale}
-          onPointerDown={(event) => {
-            if (!hideUi && !canPan && event.evt.button === 0 && (event.target === event.target.getStage() || event.target.findAncestor(".page-background", true))) {
-              selectLayer(null);
-              setEditingId(null);
-            }
-          }}
-          onWheel={onWheel}
-          onContextMenu={onContextMenu}
-        >
-          <Layer>
-            {slide.backgroundVisible !== false && hasShadow(slide) && <Rect x={0} y={0} width={slide.width} height={slide.height} cornerRadius={slide.cornerRadius} fill={bg.kind === "solid" ? bg.color : bg.kind === "gradient" ? bg.from : "#27272a"} shadowColor={slide.shadowColor ?? "#000000"} shadowBlur={slide.shadow} shadowOpacity={slide.shadowOpacity ?? 0.32} shadowOffsetX={slide.shadowOffsetX ?? 0} shadowOffsetY={slide.shadowOffsetY ?? (slide.shadow ?? 0) * 0.35} listening={false} />}
-            <Group id="bg-layers" clipX={slide.clipContent === false ? undefined : 0} clipY={slide.clipContent === false ? undefined : 0} clipWidth={slide.clipContent === false ? undefined : slide.width} clipHeight={slide.clipContent === false ? undefined : slide.height}>
-              <Group name="page-background" visible={slide.backgroundVisible !== false}>
-              {bg.kind === "solid" && (
-                <Rect
-                  width={slide.width}
-                  height={slide.height}
-                  fill={withAlpha(bg.color, bg.opacity ?? 1)}
-                  cornerRadius={slide.cornerRadius}
-                />
-              )}
-              {bg.kind === "gradient" && (
-                <Rect
-                  width={slide.width}
-                  height={slide.height}
-                  cornerRadius={slide.cornerRadius}
-                  fillLinearGradientStartPoint={{
-                    x: 0,
-                    y: 0,
-                  }}
-                  fillLinearGradientEndPoint={{
-                    x: Math.cos((gradientStops(slide)!.angle * Math.PI) / 180) * slide.width,
-                    y: Math.sin((gradientStops(slide)!.angle * Math.PI) / 180) * slide.height,
-                  }}
-                  fillLinearGradientColorStops={[0, gradientStops(slide)!.from, 1, gradientStops(slide)!.to]}
-                />
-              )}
-              {bg.kind === "image" && (
-                <BackgroundImage slide={slide} url={assets[bg.assetId]?.url} scale={scale} onCrop={(crop) => updateSlide({ background: { ...bg, crop } })} />
-              )}
-              </Group>
-
-
-              {!hideUi && !editingId && !slide.layers.some((layer) => isTextLayer(layer) && layer.visible !== false && layer.text.trim()) && (
-                <Text
-                  x={slide.padding}
-                  y={slide.height * 0.42}
-                  width={slide.width - slide.padding * 2}
-                  name="editor-overlay"
-                  text="Click to add your text"
-                  fontFamily={project.brand.defaultFont}
-                  fontSize={36}
-                  fontStyle="500"
-                  align="center"
-                  fill={getTextHintColor(slide)}
-                  opacity={isTextHintHovered ? 0.88 : 0.42}
-                  listening
-                  onMouseEnter={(event) => { setIsTextHintHovered(true); event.target.getStage()?.container().style.setProperty("cursor", "text"); }}
-                  onMouseLeave={(event) => { setIsTextHintHovered(false); event.target.getStage()?.container().style.setProperty("cursor", "default"); }}
-                  onClick={beginTextFromHint}
-                  onTap={beginTextFromHint}
-                />
-              )}
-              {renderTree()}
-            </Group>
-            {slide.watermark.enabled && customWatermark && (
-              <Group x={wmBox.x} y={wmBox.y} opacity={slide.watermark.opacity} listening={false} name="creator-watermark">
-                {[{ text: brandName, size: 0.105, bold: true }, { text: socialHandle, size: 0.073, bold: false }]
-                  .filter(line => line.text).map((line, index) => (
-                    <Text key={line.bold ? "brand" : "handle"} text={line.text} width={wmBox.w}
-                      y={index * wmBox.w * 0.135} align={watermarkAlign} wrap="none" ellipsis
-                      fontFamily="Inter" fontSize={Math.min(wmBox.w * line.size, wmBox.w / ((line.text?.length ?? 1) * 0.65))}
-                      fontStyle={line.bold ? "bold" : "normal"} fill={resolvedTone === "light" ? "#ffffff" : "#111111"} />
-                  ))}
-              </Group>
-            )}
-            {slide.watermark.enabled && !customWatermark && logoCanvas && (
-              <KonvaImage
-                image={logoCanvas}
-                x={wmBox.x}
-                y={wmBox.y}
-                width={wmBox.w}
-                height={wmBox.h}
-                opacity={slide.watermark.opacity}
-                listening={false}
-              />
-            )}
-            {paintsFor(slide, "strokes").some(paint => paint.visible) && (slide.strokeWidth ?? 1) > 0 && (() => {
-              const width = slide.strokeWidth ?? 1;
-              const area = { x: 0, y: 0, width: Math.max(1, slide.width - width), height: Math.max(1, slide.height - width) };
-              return <Rect x={width / 2} y={width / 2} width={area.width} height={area.height}
-                cornerRadius={slide.cornerRadius} fillEnabled={false} stroke={slide.stroke ?? "#000000"} strokeWidth={width}
-                sceneFunc={paintScene([], paintsFor(slide, "strokes"), area, paintMedia, patternSource)} listening={false} />;
-            })()}
-            {!hideUi && selectedLayers.length === 1 && isShapeLayer(selectedLayers[0]) && activeGradient && (
-              <GradientHandles layer={selectedLayers[0]} scale={scale} paint={activeGradient.paint} slot={activeGradient.slot} />
-            )}
-            {!hideUi && guides.x != null && (
-              <Line name="editor-overlay" points={[guides.x, 0, guides.x, slide.height]} stroke="#6ea8fe" strokeWidth={1 / scale} dash={[6, 4]} />
-            )}
-            {!hideUi && guides.y != null && (
-              <Line points={[0, guides.y, slide.width, guides.y]} stroke="#6ea8fe" strokeWidth={1 / scale} dash={[6, 4]} />
-            )}
-            {!hideUi && [slide, ...renderLayers.filter(isFrame).filter(frame => frame.visible !== false)].flatMap(target => (target.layoutGuides ?? []).map(guide => ({target, guide}))).filter(({ guide }) => guide.visible).map(({ target, guide }) => {
-              const elements = [] as ReactNode[];
-              const color = guide.color;
-              if (guide.type === "grid") {
-                const step = Math.max(1, guide.size);
-                for (let x = 0; x <= target.width && x / step <= 200; x += step) elements.push(<Line key={`x-${x}`} points={[x, 0, x, target.height]} stroke={color} opacity={guide.opacity} strokeWidth={1 / scale} />);
-                for (let y = 0; y <= target.height && y / step <= 200; y += step) elements.push(<Line key={`y-${y}`} points={[0, y, target.width, y]} stroke={color} opacity={guide.opacity} strokeWidth={1 / scale} />);
-              } else {
-                const horizontal = guide.type === "columns";
-                const extent = horizontal ? target.width : target.height;
-                const count = Math.max(1, Math.min(100, Math.round(guide.count)));
-                const totalGutter = guide.gutter * (count - 1);
-                const track = Math.max(0, (extent - guide.margin * 2 - totalGutter) / count);
-                for (let index = 0; index < count; index += 1) {
-                  const start = guide.margin + index * (track + guide.gutter);
-                  elements.push(<Rect key={index} x={horizontal ? start : 0} y={horizontal ? 0 : start}
-                    width={horizontal ? track : target.width} height={horizontal ? target.height : track}
-                    fill={color} opacity={guide.opacity} />);
-                }
-              }
-              return <Group key={target.id + guide.id} name="layout-guide" listening={false} {...("x" in target ? { x: target.x + (target.flipX ? target.width : 0), y: target.y + (target.flipY ? target.height : 0), rotation: target.rotation, scaleX: target.flipX ? -1 : 1, scaleY: target.flipY ? -1 : 1 } : {})}>{elements}</Group>;
-            })}
-            {!hideUi && showSafeGuides && (
-              <Group name="editor-overlay" listening={false}>
-                <Rect x={safeBounds.x} y={safeBounds.y} width={safeBounds.width} height={safeBounds.height} stroke="#34d399" strokeWidth={2 / scale} dash={[12 / scale, 8 / scale]} />
-                <Text x={safeBounds.x} y={safeBounds.y - 30 / scale} text={safeBounds.label.toUpperCase()} fontSize={18 / scale} fontFamily="Inter" fill="#34d399" />
-              </Group>
-            )}
-            {!hideUi && selectedLayers.length === 1 && isShapeLayer(selectedLayers[0]) && selectedLayers[0].visible !== false && (
-              <VectorSelection layer={selectedLayers[0]} scale={scale} />
-            )}
-            {!hideUi && (
-              <Transformer
-                ref={trRef}
-                borderStroke="#0c8ce9"
-                anchorStroke="#0c8ce9"
-                anchorFill="#ffffff"
-                anchorSize={8}
-                anchorCornerRadius={1}
-                anchorStrokeWidth={1.5}
-                rotateEnabled
-                onTransformEnd={onTransformerEnd}
-                enabledAnchors={["middle-left", "middle-right", "top-left", "top-right", "bottom-left", "bottom-right"]}
-                boundBoxFunc={(oldBox, newBox) => (newBox.width < 20 ? oldBox : newBox)}
-              />
-            )}
-            {!hideUi && selectedShape?.autoLayout && selectedShape.visible !== false && !locked(selectedShape) &&
-              <LayoutHandles frame={selectedShape} layers={slide.layers} scale={scale}/>}
-          </Layer>
-        </Stage>
+        {canvas}
         {presentationGuides && (() => {
           const safe = safeGuideBounds(presentationGuides, stageW, stageH);
           return <div data-preview-guide aria-label={safe.label} className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1333,8 +1350,9 @@ export function StageCanvas({ pagePositions, stroke, onFollowPrototype, presenta
   );
 }
 
-function BackgroundImage({ slide, url, scale, onCrop }: { slide: Slide; url?: string; scale: number; onCrop: (crop: { x: number; y: number; zoom: number }) => void }) {
-  const image = useHtmlImage(url);
+function BackgroundImage({ decoded, slide, url, scale, onCrop }: { decoded?: HTMLImageElement; slide: Slide; url?: string; scale: number; onCrop: (crop: { x: number; y: number; zoom: number }) => void }) {
+  const liveImage = useHtmlImage(url);
+  const image = decoded ?? liveImage;
   const bg = slide.background;
   if (bg.kind !== "image" || !image) {
     return <Rect width={slide.width} height={slide.height} fill="#111" cornerRadius={slide.cornerRadius} />;
@@ -1381,7 +1399,7 @@ function BackgroundImage({ slide, url, scale, onCrop }: { slide: Slide; url?: st
 }
 
 function SlottedImage({
-  videoUrl, layer,
+  decoded, videoUrl, layer,
   url,
   hideUi,
   blend,
@@ -1399,6 +1417,7 @@ function SlottedImage({
   onMouseLeave,
 }: {
   layer: ImageLayer;
+  decoded?: HTMLImageElement;
   videoUrl?: string;
   url?: string;
   hideUi: boolean;
@@ -1416,7 +1435,8 @@ function SlottedImage({
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
 }) {
-  const original = useHtmlImage(url);
+  const liveImage = useHtmlImage(url);
+  const original = decoded ?? liveImage;
   const comparing = useImageComparison(state => state.id === layer.id) && !hideUi;
   const adjustments = comparing ? undefined : layer.adjustments;
   const source = useMemo(() => original && !videoUrl ? adjustedImage(original, adjustments) : original,

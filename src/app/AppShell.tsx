@@ -1,3 +1,4 @@
+import { ExportProgress } from "../export/jobs";
 import { SaveIndicator } from "./SaveIndicator";
 import { createProject } from "../model/document";
 import { chooseAppearance, useAppearance } from "./appearance";
@@ -294,7 +295,7 @@ export function AppShell({route}:{route:string}) {
     useEditorStore.getState().setCleanView(true);
   };
 
-  const prepareCanvasForExport = usePrepareCanvasForExport(boardMode, setBoardMode);
+
 
   const focusRail = (panel: WorkspacePanelId) => {
     document.querySelector<HTMLButtonElement>(`[data-workspace-rail="${panel}"]`)?.focus({ preventScroll: true });
@@ -872,7 +873,8 @@ export function AppShell({route}:{route:string}) {
   const previewPage = project.slides.findIndex(item => item.id === slide?.id);
   return (
     <div className="relative flex h-svh flex-col bg-[var(--bg-app)] text-[var(--text-main)] transition-colors">
-      <Keyboard beforeExport={prepareCanvasForExport} />
+      <Keyboard />
+      <ExportProgress/>
       <ShortcutsModal open={showShortcuts} onOpenChange={toggleShortcuts} />
       {assistantMounted && <Suspense fallback={null}><AssistantPanel key={project.id} mount={assistantMount} floating={assistantFloating}
         visible={!preview && !focusMode && (assistantFloating || (leftPanelOpen && activeLeftPanel === "assistant"))}
@@ -887,7 +889,7 @@ export function AppShell({route}:{route:string}) {
       <ProjectFontLoader />
       {fontsOpen && <ProjectFontsDialog close={() => setFontsOpen(false)} />}
       {productionTool && <Suspense fallback={null}><ProductionTools key={project.id + productionTool} mode={productionTool} section={exportSection}
-        close={() => {setProductionTool(undefined); setExportSection(undefined);}} prepareExport={prepareCanvasForExport} previewCarousel={()=>{setProductionTool(undefined); startPresentation("device");}}
+        close={() => {setProductionTool(undefined); setExportSection(undefined);}} previewCarousel={()=>{setProductionTool(undefined); startPresentation("device");}}
         review={() => { setProductionTool(undefined); setBoardMode(false); setRightPanelOpen(true); setRightPanelTab("review"); }} /></Suspense>}
       {publishReviewOpen && <PublishReview close={() => setPublishReviewOpen(false)} />}
       <HistoryPanel open={historyOpen} onOpenChange={setHistoryOpen} />
@@ -938,7 +940,7 @@ export function AppShell({route}:{route:string}) {
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => setHistoryOpen(true)} title="Version history" aria-label="Version history"><History className="size-3.5" /></Button>
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => setFocusMode((value) => !value)} title="Toggle distraction-free canvas (Ctrl/⌘+Shift+\\)" aria-label={focusMode ? "Exit distraction-free canvas" : "Enter distraction-free canvas"}>{focusMode ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}</Button>
           <ShareMenu onExport={() => { setExportSection(undefined); setProductionTool("export"); }}
-            onBeforeExport={prepareCanvasForExport}
+           
             onSaveFile={() => exportProjectJson(project)}
             onImportFile={importProjectJson}
             onPublishReview={() => setPublishReviewOpen(true)}
@@ -1425,7 +1427,7 @@ export function AppShell({route}:{route:string}) {
                   <Inspector canvasColor={canvasColor} setCanvasColor={color => {
                     setCanvasColor(color);
                     writeStoredValue("cardcraft:canvas-color", color);
-                  }} onBeforeExport={prepareCanvasForExport} onOpenAssistant={() => openWorkspacePanel("assistant")} />
+                  }} onOpenAssistant={() => openWorkspacePanel("assistant")} />
                 ) : rightPanelTab === "prototype" ? (
                   <PrototypeInspector onPreview={() => startPresentation("device")} />
                 ) : rightPanelTab === "review" ? (
@@ -1529,26 +1531,4 @@ export function AppShell({route}:{route:string}) {
       {focusMode && !preview && <button type="button" onClick={() => setFocusMode(false)} title="Restore surrounding panels (Ctrl/⌘+Shift+\\)" className="absolute right-4 top-[4.5rem] z-30 flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2.5 py-1.5 text-[10px] text-[var(--text-secondary)] shadow-lg backdrop-blur hover:text-[var(--text-main)]"><Minimize2 className="size-3.5" /> Exit focus · Ctrl/⌘ Shift + \</button>}
     </div>
   );
-}
-
-
-function usePrepareCanvasForExport(boardMode: boolean, setBoardMode: (board: boolean) => void) {
-  return useCallback(async () => {
-    if (boardMode) setBoardMode(false);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let frames = 0;
-        const waitForStage = () => {
-          if (getStudioStage()) { resolve(); return; }
-          if (frames++ > 180) { reject(new Error("The page editor did not become ready for export.")); return; }
-          requestAnimationFrame(waitForStage);
-        };
-        waitForStage();
-      });
-    } catch (error) {
-      if (boardMode) setBoardMode(true);
-      throw error;
-    }
-    return boardMode ? () => setBoardMode(true) : undefined;
-  }, [boardMode, setBoardMode]);
 }

@@ -1,3 +1,4 @@
+import { useExportJob } from "../../export/jobs";
 import { CarouselEditor } from "./CarouselEditor";
 import { useMemo, useState } from "react";
 import { nanoid } from "nanoid";
@@ -15,15 +16,15 @@ import { SlidePreview } from "./SlidePreview";
 
 export type ProductionTool = "carousel" | "variables" | "resize" | "export" | "csv";
 
-export function ProductionTools({ mode, close, review, prepareExport, previewCarousel, section }: {
+export function ProductionTools({ mode, close, review, previewCarousel, section }: {
   previewCarousel: () => void; section?: string; mode: ProductionTool; close: () => void; review: () => void;
-  prepareExport: () => Promise<(() => void) | undefined>;
+
 }) {
   const title = { carousel:"Carousel editor", variables: "Design variables", resize: "Resize into formats", export: "Batch export profiles", csv: "Generate pages from CSV or Excel" }[mode];
   const [exporting, setExporting] = useState(false);
   return <Modal open title={title} onOpenChange={open => { if (!open && !exporting) close(); }}>
-    {mode === "carousel" ? <CarouselEditor prepare={prepareExport} preview={previewCarousel} running={exporting} setRunning={setExporting} close={close}/> : mode === "variables" ? <Variables />
-      : mode === "export" ? <ExportProfiles close={close} section={section} prepare={prepareExport} running={exporting} setRunning={setExporting} />
+    {mode === "carousel" ? <CarouselEditor preview={previewCarousel} running={exporting} setRunning={setExporting} close={close}/> : mode === "variables" ? <Variables />
+      : mode === "export" ? <ExportProfiles close={close} section={section} running={exporting} setRunning={setExporting} />
       : <GeneratePages mode={mode} review={review} />}
     <div className="mt-3 flex justify-end"><Button type="button" disabled={exporting} onClick={close}>Done</Button></div>
   </Modal>;
@@ -179,16 +180,19 @@ function GeneratePages({ mode, review }: { mode: "resize" | "csv"; review: () =>
   </div>;
 }
 
-type ExportProfile = { id: string; name: string; filename: string; format: "png" | "webp" | "both"; scale: number; pages: string[]; all: boolean };
-function ExportProfiles({ prepare, running, setRunning, section, close }: {
+type ExportProfile = { id: string; name: string; filename: string; format: "png" | "webp" | "jpeg" | "both"; scale: number; pages: string[]; all: boolean };
+function ExportProfiles({ running, setRunning, section, close }: {
   section?: string; close: () => void;
-  prepare: () => Promise<(() => void) | undefined>; running: boolean; setRunning: (running: boolean) => void;
+ running: boolean; setRunning: (running: boolean) => void;
 }) {
   const project = useEditorStore(state => state.project);
   const key = `cardcraft:export-profiles:${project.id}`;
   const page = useEditorStore(activeSlide);
   const [profiles, setProfiles] = useState(() => readStoredJson<ExportProfile[]>(key, []));
-  const [draft, setDraft] = useState<ExportProfile>({ id: "", name: "", filename: project.name, format: "png", scale: 1, all: !section, pages: section ? project.slides.filter(page => page.section === section).map(page => page.id) : [] });
+  const busy=useExportJob(state=>!!state.controller);
+  const [failed,setFailed]=useState(false);
+  const [last]=useState(()=>readStoredJson<Partial<ExportProfile>>(key+":last",{}));
+  const [draft, setDraft] = useState<ExportProfile>({ id: "", name: "", filename: project.name, format: last.format ?? "png", scale: last.scale ?? 1, all: !section, pages: section ? project.slides.filter(page => page.section === section).map(page => page.id) : [] });
   const [status, setStatus] = useState("");
   const ids = useMemo(() => new Set(project.slides.filter(page => draft.all || draft.pages.includes(page.id)).map(page => page.id)), [draft, project.slides]);
   const assets = useEditorStore(state => state.assets);
@@ -199,23 +203,33 @@ function ExportProfiles({ prepare, running, setRunning, section, close }: {
   const issues = allIssues.filter(issue => !issue.crop || !dismissed.includes(issue.key));
   const missingMedia = issues.some(issue => issue.blocking);
   const run = async () => {
-    let restore: (() => void) | undefined;
+    const controller=new AbortController();
+    if(useExportJob.getState().controller) return;
+    if(useEditorStore.getState().project.id!==project.id) {
+      useExportJob.setState({message:"Reopen the original project to retry."});
+      return;
+    }
+    useExportJob.setState({controller,message:"Preparing export…",retry:undefined});
+    setFailed(false);
     setRunning(true);
     try {
-      restore = await prepare();
+      writeStoredValue(key+":last", JSON.stringify({scale:draft.scale,format:draft.format}));
       const formats = draft.format === "both" ? ["image/png", "image/webp"] as const
-        : [draft.format === "webp" ? "image/webp" : "image/png"] as const;
-      const result = await exportMultiFormatQueue(draft.scale, (done, total) => setStatus(`${done} of ${total} files`), formats,
-        { pageIds: ids, filename: draft.filename });
+        : [draft.format === "jpeg" ? "image/jpeg" : draft.format === "webp" ? "image/webp" : "image/png"] as const;
+      const result = await exportMultiFormatQueue(draft.scale, (done,total,current)=>{ const message=current+" · "+done+"/"+total; setStatus(message); useExportJob.setState({message}); }, formats,
+        { pageIds: ids, filename: draft.filename },controller.signal);
+      useExportJob.setState({message:result.clamped?"Export ready · Size limited by browser":"Export ready."});
       setStatus(result.clamped ? "Exported at the browser’s maximum available size." : "Export ready.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Export failed.");
+      setFailed(true);
+      useExportJob.setState({message:controller.signal.aborted?"Export cancelled.":error instanceof Error?error.message:"Export failed.",retry:()=>void run()});
+      setStatus(controller.signal.aborted ? "Export cancelled." : error instanceof Error ? error.message : "Export failed.");
     } finally {
-      restore?.();
+      useExportJob.setState({controller:undefined});
       setRunning(false);
     }
   };
-  return <fieldset className="grid gap-3" disabled={running}>
+  return <><fieldset className="grid gap-3" disabled={running}>
     <div className="flex flex-wrap gap-1">{profiles.map(profile => <Button key={profile.id} onClick={() => setDraft(profile)}>{profile.name}</Button>)}</div>
     <Field label="Profile name"><Input value={draft.name} maxLength={80} onChange={event => setDraft({ ...draft, name: event.target.value })} /></Field>
     <Field label="Output filename"><Input value={draft.filename} maxLength={80} onChange={event => setDraft({ ...draft, filename: event.target.value })} /></Field>
@@ -229,7 +243,7 @@ function ExportProfiles({ prepare, running, setRunning, section, close }: {
     </details>}
     <div className="grid grid-cols-2 gap-2">
       <Field label="Format"><NativeSelect value={draft.format} onChange={event => setDraft({ ...draft, format: event.target.value as ExportProfile["format"] })}>
-        <option value="png">PNG</option><option value="webp">WebP</option><option value="both">PNG and WebP</option>
+        <option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option><option value="both">PNG and WebP</option>
       </NativeSelect></Field>
       <Field label="Scale"><NativeSelect value={draft.scale} onChange={event => setDraft({ ...draft, scale: Number(event.target.value) })}>
         {[1, 2, 3].map(scale => <option key={scale} value={scale}>{scale}×</option>)}
@@ -288,9 +302,9 @@ function ExportProfiles({ prepare, running, setRunning, section, close }: {
         const next = [...profiles.filter(item => item.id !== profile.id), profile];
         setProfiles(next); setDraft(profile); writeStoredValue(key, JSON.stringify(next));
       }}>Save profile</Button>
-      <Button variant="accent" disabled={!draft.filename.trim() || !ids.size || running || missingMedia} onClick={() => void run()}>Export ZIP</Button>
+      <Button variant="accent" disabled={!draft.filename.trim() || !ids.size || busy || running || missingMedia} onClick={() => void run()}>{failed?"Retry export":"Export ZIP"}</Button>
     </div>
-  </fieldset>;
+  </fieldset>{running && <div className="flex gap-2"><Button onClick={close}>Continue in background</Button><Button onClick={()=>useExportJob.getState().controller?.abort()}>Cancel export</Button></div>}</>;
 }
 import { useExportIssues } from "../../export/preflight";
 import { clampPixelRatio } from "../../export/pixel-ratio";

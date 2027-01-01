@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 test("frame settings stay local and selected exports preserve clipped artwork", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByTitle("Save status and recovery").waitFor();
   await page.keyboard.press("v");
   const [frame, child, sibling] = await page.evaluate(async () => {
     const { activeSlide, useEditorStore } = await import("/src/model/store.ts");
@@ -120,7 +120,7 @@ test("frame settings stay local and selected exports preserve clipped artwork", 
 test("vector export preview and download use the thick stroke and shadow bounds", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByTitle("Save status and recovery").waitFor();
   await page.keyboard.press("v");
   await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");

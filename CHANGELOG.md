@@ -1,8 +1,22 @@
 # CardCraft changelog
 
-Published dates use UTC and link to the corresponding [GitHub releases](https://github.com/aniketpotabatti/CardCraft/releases). The unreleased section tracks work for the next version.
+Published dates use UTC. See [GitHub releases](https://github.com/aniketpotabatti/CardCraft/releases) for published builds.
 
-## 0.7.0 — Autosave & Recovery (unreleased)
+## 0.8.0 — Independent Export Engine
+
+Exports now run on a separate canvas so you can keep editing without losing your selection or undo history.
+
+### Added
+
+- Choose JPEG alongside PNG and WebP in batch export profiles. CardCraft remembers the last format and scale for each project.
+- Select **Continue in background** to keep editing while a ZIP is prepared. Track progress by page, cancel the job, or retry it. Keep the tab open until the download starts.
+
+### Changed
+
+- Page, carousel, and selection exports wait for fonts and decoded images instead of relying on a fixed delay.
+- ZIP creation streams image data into archive entries instead of buffering every input file at once.
+
+## [0.7.0](https://github.com/aniketpotabatti/CardCraft/tree/v0.7.0) — Autosave & Recovery (Git tag)
 
 ### Added
 

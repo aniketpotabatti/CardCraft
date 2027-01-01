@@ -9,7 +9,7 @@ import { frameAncestors, frameTransform, orderedLayers, subtreeIds } from "../mo
 import { hasShadow, isShapeLayer, type ExportConfiguration, type Slide } from "../model/types";
 import { downloadBlob, slugify } from "../lib/download";
 import { getStudioStage } from "../editor/canvas/stage-ref";
-import { waitForFonts } from "./png";
+import { renderPage } from "./offscreen";
 import { maxPixelRatio } from "./pixel-ratio";
 
 interface Bounds { x: number; y: number; width: number; height: number }
@@ -19,8 +19,7 @@ function intersection(a: Bounds, b: Bounds): Bounds {
   return { x, y, width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x), height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y) };
 }
 
-export function captureArtwork(slide: Slide, targetId: string | undefined, multiplier: number, preview = false) {
-  const stage = getStudioStage();
+export function captureArtwork(slide: Slide, targetId: string | undefined, multiplier: number, preview = false, stage = getStudioStage()) {
   const artwork = stage?.findOne<Konva.Group>("#bg-layers");
   if (!stage || stage.name() !== slide.id || !artwork) throw new Error("Open the page editor to render this artwork.");
   const ids = targetId ? subtreeIds(slide.layers, [targetId]) : undefined;
@@ -213,8 +212,7 @@ function canvasBlob(canvas: HTMLCanvasElement, format: string) {
 
 
 export async function exportArtwork(slide: Slide, targetId: string | undefined, name: string, config: ExportConfiguration) {
-  await waitForFonts();
-  const { canvas, bounds, clamped } = captureArtwork(slide, targetId, config.scale);
+  const { canvas, bounds, clamped } = await renderPage(slide,stage=>captureArtwork(slide,targetId,config.scale,false,stage));
   const { format } = config;
   let blob: Blob;
   if (format === "image/svg+xml") {

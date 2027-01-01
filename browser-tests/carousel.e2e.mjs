@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 async function open(page) {
   await page.setViewportSize({width:1440,height:900});
   await page.goto("/#/editor");
-  await page.getByText("Saved",{exact:true}).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.evaluate(async()=>{
     const state=(await import("/src/model/store.ts")).useEditorStore.getState();
     state.registerAsset("sample",{url:"/after-hours.png",width:432,height:540});

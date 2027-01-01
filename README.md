@@ -67,7 +67,7 @@ These are CardCraft presets. Resizing adapts spacing, typography, and crops usin
 | Typography | Style individual text ranges, upload project fonts, and reuse typography styles. |
 | Images | Crop, mask, and adjust photos while retaining the original image. |
 | Brand and components | Add a brand name and social handle, reuse components, and override instance properties. |
-| Preview and export | Review designs in feed, story, and device views. Export individual PNGs or package multiple pages in a ZIP. |
+| Preview and export | Review designs in feed, story, and device views. Use **Batch export profiles** to package PNG, WebP or JPEG pages in a ZIP. Choose **Continue in background** to keep editing in the same tab, or cancel and retry from the progress notice. |
 
 ### Generate pages from a spreadsheet
 

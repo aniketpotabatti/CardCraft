@@ -11,14 +11,14 @@ import { MAX_PROJECT_PAGES } from "../../model/validation";
 import { SlidePreview } from "./SlidePreview";
 
 type Props = {
-  prepare:()=>Promise<(()=>void)|undefined>;
+
   preview:()=>void;
   close:()=>void;
   running:boolean;
   setRunning:(value:boolean)=>void;
 };
 
-export function CarouselEditor({prepare,preview,close,running,setRunning}:Props) {
+export function CarouselEditor({preview,close,running,setRunning}:Props) {
   const project=useEditorStore(s=>s.project);
   const assets=useEditorStore(s=>s.assets);
   const active=useEditorStore(s=>s.selectedSlideId);
@@ -69,13 +69,13 @@ export function CarouselEditor({prepare,preview,close,running,setRunning}:Props)
   }
   async function pdf() {
     setRunning(true);setError("");setMessage("Preparing pages…");
-    let restore;
+
     try {
-      restore=await prepare();
+
       await exportCarousel(project.name,(i,total)=>setMessage("Rendering "+(i+1)+" of "+total));
       setMessage("PDF ready");
     } catch(e) {setMessage("");setError(e instanceof Error?e.message:"Export failed.");}
-    finally {restore?.();setRunning(false);}
+    finally {setRunning(false);}
   }
 
   return <fieldset disabled={running} className="grid min-w-0 gap-4 text-xs">
