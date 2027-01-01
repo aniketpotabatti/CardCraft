@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 
 test("preview zoom works in all modes and leaves editor zoom intact", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   await page.evaluate(async () => {
@@ -47,7 +47,7 @@ test("preview zoom works in all modes and leaves editor zoom intact", async ({ p
 
 test("preview safe areas, crop, playback and mockup PNG work without editing the page", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   await page.evaluate(async () => {

@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 async function editor(page, { reload = false } = {}) {
   if (reload) await page.reload();
   else await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.getByRole("button", {name:"Page 1", exact:true}).and(page.locator('[aria-roledescription="sortable"]')).click();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
@@ -40,7 +40,7 @@ test("wheel navigation, Space, fit and persistent ruler guides", async ({page}) 
     await page.mouse.up();
   }
   await expect(page.getByTitle("Drag guide outside page to remove")).toHaveCount(2);
-  await page.getByText("Saved",{exact:true}).first().waitFor();
+  await page.getByText("Saved locally",{exact:true}).first().waitFor();
   // Navigating to the same hash can leave the existing editor mounted.
   await editor(page, { reload: true });
   await expect(page.getByTitle("Toggle rulers")).toHaveAttribute("aria-pressed", "false");

@@ -15,3 +15,9 @@ test("snap to peers, balance adjacent gaps and respect explicit guides", () => {
   expect(guided.x).toBe(305);
   expect(guided.gaps).toEqual([]);
 });
+
+test("guide tolerance changes independently of the pixel grid", () => {
+  const slide = { width: 1000, height: 1000, padding: 100 } as Parameters<typeof snap>[4];
+  expect(snap(106, 240, 40, 40, slide, [], 2).x).toBe(104);
+  expect(snap(106, 240, 40, 40, slide, [], 8).x).toBe(100);
+});

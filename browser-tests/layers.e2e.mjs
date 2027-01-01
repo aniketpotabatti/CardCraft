@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 test("preview, canvas and downloaded PNG agree on the frontmost layer", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
     const { createTextLayer } = await import("/src/model/document.ts");

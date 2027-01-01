@@ -1,3 +1,4 @@
+import { ColorShelf } from "./ColorShelf";
 import { PaintOptions } from "./PaintOptions";
 import type { Paint, ShapeLayer } from "../../model/types";
 import type { AssetInfo } from "../../model/store";
@@ -327,6 +328,7 @@ export function ColorPickerPopover({ kind, paint, anchor, colors, projectColors,
         </div>
       )}
 
+      {tab === "custom" && (!paint.kind || paint.kind === "solid") && <ColorShelf color={color} choose={selectColor} />}
       {/* Swatches strip */}
       <div className="border-t border-[var(--border-base)] px-3 py-2">
         <div className="flex gap-1.5 overflow-x-auto pb-0.5">

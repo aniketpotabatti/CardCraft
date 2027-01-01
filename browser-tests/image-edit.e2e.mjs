@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test("brand and reversible image edits", async ({page}) => {
   await page.setViewportSize({width:1440,height:900});
   await page.goto("/#/editor");
-  await page.getByText("Saved",{exact:true}).first().waitFor();
+  await page.getByText("Saved locally",{exact:true}).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   const logo = page.getByRole("img",{name:"CardCraft",exact:true});

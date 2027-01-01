@@ -1,3 +1,7 @@
+import { PanelResizeHandle, PANEL_PREFERENCES_KEY, readWorkspacePanelPreferences, type PanelSide } from "./WorkspacePanels";
+import { useProjectViewport } from "./use-project-viewport";
+import { WORKSPACE_TOOLS, WorkspaceRail, type WorkspacePanelId } from "./WorkspaceRail";
+import { EditorPreferences } from "./EditorPreferences";
 import { ExportProgress } from "../export/jobs";
 import { SaveIndicator } from "./SaveIndicator";
 import { createProject } from "../model/document";
@@ -5,7 +9,7 @@ import { chooseAppearance, useAppearance } from "./appearance";
 import { ProjectDashboard } from "./ProjectDashboard";
 import { isInk, type Ink } from "../model/drawing";
 import type { StrokeStyle } from "../editor/canvas/DrawingSurface";
-import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Minus, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sparkles, Sun, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ClipboardCheck, FileStack, Focus, FolderOpen, History, Maximize2, MessageCircle, Minimize2, Minus, Moon, PanelLeftClose, PanelRightClose, PanelRightOpen, Play, Plus, Redo2, SlidersHorizontal, Sun, Undo2, X } from "lucide-react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { pageName } from "../model/names";
 import { SlidePreview } from "../editor/panels/SlidePreview";
@@ -47,90 +51,8 @@ const ReviewPanel = lazy(() => import("../editor/panels/ReviewPanel").then(modul
 const ProductionTools = lazy(() => import("../editor/panels/ProductionTools").then(module => ({ default: module.ProductionTools })));
 const CollaborationPanel = lazy(() => import("../collab/CollaborationPanel").then((module) => ({ default: module.CollaborationPanel })));
 const StageCanvas = lazy(() => import("../editor/canvas/StageCanvas").then((module) => ({ default: module.StageCanvas })));
-type WorkspacePanelId = "file" | "assets" | "assistant";
-type PanelSide = "left" | "right";
-type WorkspacePanelPreferences = {
-  leftWidth: number;
-  rightWidth: number;
-  leftOpen: boolean;
-  rightOpen: boolean;
-};
-const PANEL_PREFERENCES_KEY = "cardcraft:workspace-panel-preferences:v1";
+
 const MAX_PROJECT_FILE_BYTES = 250 * 1024 * 1024;
-
-const PANEL_LIMITS = {
-  left: { min: 200, max: 440, default: 256 },
-  right: { min: 240, max: 480, default: 280 },
-} as const;
-
-function readWorkspacePanelPreferences(): WorkspacePanelPreferences {
-  const compactViewport = typeof window !== "undefined" && window.innerWidth <= 900;
-  const defaults = {
-    leftWidth: PANEL_LIMITS.left.default,
-    rightWidth: typeof window !== "undefined" && window.innerWidth < 1280 ? 288 : PANEL_LIMITS.right.default,
-    leftOpen: !compactViewport,
-    rightOpen: !compactViewport,
-  };
-  try {
-    const saved = readStoredValue(PANEL_PREFERENCES_KEY);
-    if (!saved) return defaults;
-    const value: unknown = JSON.parse(saved);
-    if (!value || typeof value !== "object") return defaults;
-    const preferences = value as Partial<WorkspacePanelPreferences>;
-    return {
-      leftWidth: typeof preferences.leftWidth === "number" ? Math.min(PANEL_LIMITS.left.max, Math.max(PANEL_LIMITS.left.min, preferences.leftWidth)) : defaults.leftWidth,
-      rightWidth: typeof preferences.rightWidth === "number" ? Math.min(PANEL_LIMITS.right.max, Math.max(PANEL_LIMITS.right.min, preferences.rightWidth)) : defaults.rightWidth,
-      leftOpen: compactViewport ? false : typeof preferences.leftOpen === "boolean" ? preferences.leftOpen : defaults.leftOpen,
-      rightOpen: compactViewport ? false : typeof preferences.rightOpen === "boolean" ? preferences.rightOpen : defaults.rightOpen,
-    };
-  } catch {
-    return defaults;
-  }
-}
-
-function PanelResizeHandle({ side, width, onResize }: { side: PanelSide; width: number; onResize: (width: number) => void }) {
-  const dragStart = useRef<{ x: number; width: number } | null>(null);
-  const limits = PANEL_LIMITS[side];
-  const changeWidth = (nextWidth: number) => onResize(Math.min(limits.max, Math.max(limits.min, nextWidth)));
-  return <div
-    role="separator"
-    aria-label={`Resize ${side} panel`}
-    aria-orientation="vertical"
-    aria-valuemin={limits.min}
-    aria-valuemax={limits.max}
-    aria-valuenow={Math.round(width)}
-    tabIndex={0}
-    title="Drag to resize · Double-click to reset"
-    onPointerDown={(event) => {
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      dragStart.current = { x: event.clientX, width };
-    }}
-    onPointerMove={(event) => {
-      if (!dragStart.current) return;
-      const direction = side === "left" ? 1 : -1;
-      changeWidth(dragStart.current.width + (event.clientX - dragStart.current.x) * direction);
-    }}
-    onPointerUp={() => { dragStart.current = null; }}
-    onPointerCancel={() => { dragStart.current = null; }}
-    onLostPointerCapture={() => { dragStart.current = null; }}
-    onDoubleClick={() => changeWidth(limits.default)}
-    onKeyDown={(event) => {
-      const direction = side === "left" ? 1 : -1;
-      if (event.key === "ArrowRight") { event.preventDefault(); changeWidth(width + 16 * direction); }
-      if (event.key === "ArrowLeft") { event.preventDefault(); changeWidth(width - 16 * direction); }
-      if (event.key === "Home") { event.preventDefault(); changeWidth(limits.min); }
-      if (event.key === "End") { event.preventDefault(); changeWidth(limits.max); }
-    }}
-    className={`absolute inset-y-0 z-30 w-1.5 touch-none cursor-col-resize outline-none transition-colors duration-150 hover:bg-sky-500/60 focus-visible:bg-sky-500/70 ${side === "left" ? "-right-[3px]" : "-left-[3px]"}`}
-  />;
-}
-
-const WORKSPACE_TOOLS: { id: WorkspacePanelId; label: string; icon: typeof FileStack }[] = [
-  { id: "file", label: "File", icon: FileStack },
-  { id: "assets", label: "Assets", icon: FolderOpen },
-  { id: "assistant", label: "Assistant", icon: Sparkles },
-];
 
 export function AppShell({route}:{route:string}) {
   const hydrate = useEditorStore((s) => s.hydrate);
@@ -230,11 +152,10 @@ export function AppShell({route}:{route:string}) {
   });
   const ink = isInk(activeTool) ? activeTool : "pen";
   const [boardMode, changeMode] = useState(true);
-  const [viewport, setViewport] = useState(() => ({ id: project.id, positions: new Map<string, { x: number; y: number }>() }));
-  if (viewport.id !== project.id) setViewport({ id: project.id, positions: new Map() });
+  const viewport = useProjectViewport(project.id, hydrated, boardMode);
   const pagePositions = viewport.positions;
-  const boardPan = useRef({ x: 0, y: 0 });
-  const modes = useRef({ board: true, boardZoom: 1, pageZoom: 1 });
+  const boardPan = viewport.pan;
+  const modes = viewport.modes;
   const setBoardMode = useCallback((value: boolean | ((old: boolean) => boolean)) => {
     const m = modes.current;
     const next = typeof value === "function" ? value(m.board) : value;
@@ -334,7 +255,17 @@ export function AppShell({route}:{route:string}) {
     return () => window.removeEventListener("keydown", shortcut);
   }, [activeLeftPanel, focusMode, leftPanelOpen, preview]);
 
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const commands: PaletteCommand[] = [
+    { id: "editor-settings", label: "Editor preferences", group: "Units and snapping", run: () => setPreferencesOpen(true) },
+    ...["Width", "Height", "Position", "Opacity", "Fill", "Stroke", "Effects", "Typography", "Export"].map(property => ({
+      id: "property-" + property, label: "Inspect " + property, group: "Properties", run: () => {
+        setBoardMode(false);
+        setRightPanelOpen(true);
+        setPanelTab("design");
+        requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("inspect-property", { detail: property })));
+      },
+    })),
     ...WORKSPACE_TOOLS.map(({ id, label }) => ({ id: `panel-${id}`, label: `Open ${label}`, group: "Workspace", run: () => openWorkspacePanel(id) })),
     { id: "add-text", label: "Add text", group: "Insert", run: addText },
     { id: "add-shape", label: "Add shape", group: "Insert", run: addShape },
@@ -894,6 +825,7 @@ export function AppShell({route}:{route:string}) {
           if (assistantFloating) { setAssistantFloating(false); focusRail("assistant"); }
           else closeLeftPanel();
         }} /></Suspense>}
+      {preferencesOpen && <EditorPreferences close={() => setPreferencesOpen(false)} />}
       <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} commands={commands} />
       {projectTextMode && <ProjectTextDialog mode={projectTextMode} close={() => setProjectTextMode(undefined)} />}
       <ProjectFontLoader />
@@ -989,33 +921,8 @@ export function AppShell({route}:{route:string}) {
         {!preview && !focusMode && (
           <div className="relative flex shrink-0">
             {/* Far-left vertical icon dock */}
-            <aside
-              className="z-10 flex w-12 shrink-0 flex-col items-center rounded-2xl border border-[var(--border-base)] bg-[var(--bg-surface)] py-3 shadow-[var(--shadow-panel)]"
-              aria-label="Workspace tools"
-            >
-              <nav className="grid w-full gap-1.5 px-1.5" aria-label="Open workspace panel">
-                {WORKSPACE_TOOLS.map(({ id, label, icon: Icon }) => (
-                  <div key={id}>
-                    <button
-                      type="button"
-                      onClick={() => selectWorkspacePanel(id)}
-                      title={label}
-                      aria-label={label}
-                      data-workspace-rail={id}
-                      aria-pressed={activeLeftPanel === id || (id === "assistant" && assistantFloating)}
-                      aria-expanded={(leftPanelOpen && activeLeftPanel === id) || (id === "assistant" && assistantFloating)}
-                      className={`grid size-9 place-items-center rounded-xl transition-all ${
-                        (activeLeftPanel === id && leftPanelOpen) || (id === "assistant" && assistantFloating)
-                          ? "bg-[#0c8ce9] text-white shadow-sm"
-                          : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-elevated)] hover:text-[var(--text-main)]"
-                      }`}
-                    >
-                      <Icon className="size-4" />
-                    </button>
-                  </div>
-                ))}
-              </nav>
-            </aside>
+            <WorkspaceRail activeLeftPanel={activeLeftPanel} leftPanelOpen={leftPanelOpen}
+              assistantFloating={assistantFloating} selectWorkspacePanel={selectWorkspacePanel} />
 
             {/* Floating Left Island Sidebar */}
             <aside
@@ -1073,7 +980,7 @@ export function AppShell({route}:{route:string}) {
             </aside>
           </div>
         )}
-        <main
+        <main style={{ containerType: "inline-size" }}
           id="cardcraft-main"
           className="relative flex min-w-0 flex-1 flex-col rounded-2xl overflow-hidden border border-[var(--border-base)] bg-[image:var(--desk-pattern)] bg-size-[20px_20px] bg-[var(--bg-app)] shadow-inner"
           onDragOver={(event) => event.preventDefault()}
@@ -1198,7 +1105,7 @@ export function AppShell({route}:{route:string}) {
                   }}
                 />
                 {/* Figma UI3 Floating Pill Toolbar matching Demo Video */}
-                <div className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2">
+                <div data-tool-strip className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2">
                   {/* Infinite Canvas / Board View Button on the Left in its own separate view/pill */}
                   <div className="flex items-center rounded-2xl border border-[var(--border-base)] bg-[var(--bg-surface)]/95 p-1.5 shadow-[var(--shadow-panel)] backdrop-blur-xl">
                     <button

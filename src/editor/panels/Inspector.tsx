@@ -1,7 +1,8 @@
+import { useLayoutEffect, useRef } from "react";
 import { InstanceControls } from "./InstanceControls";
 import { ResponsiveSizing } from "./ResponsiveSizing";
 import { FontBrowser, TypographyControls } from "./TypographyControls";
-import { layoutText } from "../../model/typography";
+import { ContrastIndicator, TextContentWarnings } from "./TextDiagnostics";
 import { ImageCrop, ImageAdjustments } from "./ImageInspector";
 import { VectorStrokeControls } from "./VectorStrokeControls";
 import { paintsFor, type PaintSlot } from "../../model/paints";
@@ -13,7 +14,7 @@ import { frameAncestors, groupableLayers, isGroup, maskCandidate } from "../../m
 import { booleanOperands, shapeOperations } from "../../model/boolean-shapes";
 import type { PrototypeTransition } from "../../model/types";
 import { primitives, isInk, isOutline } from "../../model/drawing";
-import { useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { AlignCenter, AlignLeft, AlignRight, AlignStartVertical, AlignCenterVertical, AlignEndVertical, ChevronsDown, ChevronsUp, ChevronUp, ChevronDown as ChevronDownIcon, Copy, Download, Eye, EyeOff, FlipHorizontal2, FlipVertical2, Lock, MoveDiagonal, Plus, RotateCw, Search, Trash2, Unlock, FileText, Rows3, Columns3, Grid2X2 } from "lucide-react";
 import { Button, Field, Input, Range, SelectBox, Toggle } from "../../app/ui";
@@ -23,12 +24,10 @@ import { ASPECT_PRESETS, FONT_WEIGHTS } from "../../model/presets";
 import { activeLayers, activeSlide, useEditorStore } from "../../model/store";
 import type { Align, AspectId, Background, ExportConfiguration, Layer, WatermarkPosition, WatermarkTone } from "../../model/types";
 import { isImageLayer, isShapeLayer, isTextLayer } from "../../model/types";
-import { SlidePreview } from "./SlidePreview";
+import { ArtworkPreview } from "./ArtworkPreview";
 import { InspectorSection } from "./InspectorSection";
 import { InspectorNumber } from "../../app/InspectorNumber";
-import { captureArtwork, exportArtwork, supportsSvg } from "../../export/selection";
-import type { Slide } from "../../model/types";
-import { getStudioStage, subscribeStudioStage } from "../canvas/stage-ref";
+import { exportArtwork, supportsSvg } from "../../export/selection";
 import { FramePresets, GuideControls } from "./FrameControls";
 import { ColorPickerPopover, PageBackgroundPopover } from "./InspectorPaintPopovers";
 export { PrototypeInspector } from "./PrototypeInspector";
@@ -107,6 +106,8 @@ const LayerOrderButtons = ({
   </div>
 );
 
+const inspectorScroll = new Map<string, number>();
+
 export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenAssistant }: { canvasColor?: string; setCanvasColor?: (color: string) => void; onBeforeExport?: () => Promise<(() => void) | undefined>; onOpenAssistant?: () => void }) {
   const slide = useEditorStore((s) => activeSlide(s));
   const project = useEditorStore((s) => s.project);
@@ -115,6 +116,24 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
   const [filter, setFilter] = useState({selection: "", text: ""});
   const selectionKey = JSON.stringify([slide?.id, ...layers.map(item => item.id)]);
   const search = filter.selection === selectionKey ? filter.text : "";
+  useEffect(() => {
+    const inspect = (event: Event) => {
+      setFilter({ selection: selectionKey, text: (event as CustomEvent<string>).detail });
+      document.querySelector<HTMLInputElement>('[aria-label="Search properties"]')?.focus();
+    };
+    window.addEventListener("inspect-property", inspect);
+    return () => window.removeEventListener("inspect-property", inspect);
+  }, [selectionKey]);
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = scroll.current;
+    if (!panel) return;
+    panel.scrollTop = inspectorScroll.get(selectionKey) ?? 0;
+    return () => {
+      if (inspectorScroll.size >= 100) inspectorScroll.delete(inspectorScroll.keys().next().value!);
+      inspectorScroll.set(selectionKey, panel.scrollTop);
+    };
+  }, [selectionKey]);
   const setSearch = (text: string) => setFilter({ selection: selectionKey, text });
   const query = search.trim().toLowerCase();
   const showGuides = useEditorStore(state => state.showSafeGuides);
@@ -622,7 +641,7 @@ export function Inspector({ canvasColor, setCanvasColor, onBeforeExport, onOpenA
   };
 
   return (
-    <div data-inspector className="relative flex h-full flex-col gap-2 overflow-y-auto text-[var(--text-secondary)]">
+    <div ref={scroll} data-inspector className="relative flex h-full flex-col gap-2 overflow-y-auto text-[var(--text-secondary)]">
       {/* Inspector Top Selection Header */}
       <div className="sticky top-0 z-20 flex min-h-10 shrink-0 items-center gap-1 bg-[var(--bg-surface)] border-b border-[var(--border-base)] px-3">
         <div className="min-w-0 flex-1 truncate text-xs font-semibold" aria-label="Current selection">
@@ -1654,77 +1673,4 @@ function mixHex(from: string, to: string, amount: number) {
   const start = parse(from);
   const end = parse(to);
   return `#${start.map((channel, index) => Math.round(channel + (end[index] - channel) * amount).toString(16).padStart(2, "0")).join("")}`;
-}
-
-function ContrastIndicator({ color, backgrounds, fontSize }: { color: string; backgrounds: string[] | null; fontSize: number }) {
-  if (backgrounds == null) return <p className="text-[10px] text-[var(--text-muted)]">Checking background contrast…</p>;
-  if (!backgrounds.length) return null;
-  const luminance = (hex: string) => {
-    const normalized = hex.replace("#", "");
-    if (!/^[\da-f]{6}$/i.test(normalized)) return null;
-    const channels = [0, 2, 4].map((index) => {
-      const value = parseInt(normalized.slice(index, index + 2), 16) / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    });
-    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
-  };
-  const textLuminance = luminance(color);
-  if (textLuminance == null) return null;
-  const ratios = backgrounds
-    .map((b) => {
-      const bgLum = luminance(b);
-      return bgLum == null ? null : (Math.max(textLuminance, bgLum) + 0.05) / (Math.min(textLuminance, bgLum) + 0.05);
-    })
-    .filter((r): r is number => r != null);
-  if (!ratios.length) return null;
-  const ratio = Math.min(...ratios);
-  const passes = ratio >= (fontSize >= 36 ? 3 : 4.5);
-  return (
-    <p className={`text-[10px] ${passes ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
-      Contrast {ratio.toFixed(1)}:1 · {passes ? "Legible" : "Consider higher contrast"}
-    </p>
-  );
-}
-
-function TextContentWarnings({ layer, slide }: { layer: Extract<Layer, { type: "text" }>; slide: NonNullable<ReturnType<typeof activeSlide>> }) {
-  if (!layer.text.trim()) return null;
-  const {height,overflow} = layoutText(layer);
-  if (overflow || (layer.fitHeight && height > layer.fitHeight)) return <p role="status" className="text-xs text-amber-600">Text exceeds its box. Increase the width or height.</p>;
-  const outside = layer.x < 0 || layer.y < 0 || layer.x + layer.width > slide.width || layer.y + height > slide.height;
-  if (!outside) return null;
-  return (
-    <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-2 text-[10px] text-amber-700 dark:text-amber-300">
-      Text extends beyond canvas boundaries.
-    </div>
-  );
-}
-
-function ArtworkPreview({ slide, targetId, name, assets, background }: {
-  slide: Slide;
-  targetId?: string;
-  name: string;
-  assets: unknown;
-  background?: string;
-}) {
-  const stage = useSyncExternalStore(subscribeStudioStage, getStudioStage);
-  const [image, setImage] = useState<string>();
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        setImage(captureArtwork(slide, targetId, 1, true).canvas.toDataURL());
-      } catch {
-        setImage(undefined);
-      }
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [slide, targetId, assets, stage]);
-  return <figure className="grid gap-1">
-    <figcaption className="text-xs">{name} preview</figcaption>
-    <div className="flex min-h-24 justify-center overflow-hidden rounded border border-[var(--border-base)]"
-      style={{ background: "repeating-conic-gradient(#ddd 0% 25%, #f6f6f6 0% 50%) 0 / 16px 16px" }}>
-      {image ? <img src={image} alt={`${name} export preview`} className="max-h-40 max-w-full self-center object-contain" style={{ background }} />
-        : targetId ? <p className="self-center rounded bg-[var(--bg-surface)] p-2 text-xs">Open the page editor to preview this selection.</p>
-        : <SlidePreview slide={slide} className="w-full" style={{ aspectRatio: `${slide.width} / ${slide.height}` }} />}
-    </div>
-  </figure>;
 }

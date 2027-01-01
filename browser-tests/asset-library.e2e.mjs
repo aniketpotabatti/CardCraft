@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 
 async function openAssets(page) {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   await page.getByRole("navigation", { name: "Open workspace panel" }).getByRole("button", { name: "Assets", exact: true }).click();
@@ -121,13 +121,13 @@ test("search, credit, add and export a hotlinked Unsplash photo after reload", a
     const image = active(state)?.layers.find(layer => layer.type === "image");
     return image && state.assets[image.assetId]?.url;
   };
-  expect(await edit(page, readSource)).toBe(photo.url);
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await expect.poll(() => edit(page, readSource)).toBe(photo.url);
+  await expect(page.getByTitle("Save status and recovery")).toHaveText(/Saved locally|Synced/);
   await page.reload();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
-  expect(await edit(page, readSource)).toBe(photo.url);
+  await expect.poll(() => edit(page, readSource)).toBe(photo.url);
   await expect.poll(() => page.evaluate(async () => {
     const { getStudioStage } = await import("/src/editor/canvas/stage-ref.ts");
     return getStudioStage()?.find("Image").some(node => node.image()?.src.includes("studio-image"));
@@ -136,4 +136,43 @@ test("search, credit, add and export a hotlinked Unsplash photo after reload", a
   await page.evaluate(async () => (await import("/src/export/png.ts")).exportActivePng({ multiplier: 1 }));
   const file = await readFile(await (await download).path());
   expect(file.subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("media pins and recent searches", async ({ page }) => {
+  await openAssets(page);
+  await page.getByRole("button", { name: "Media", exact: true }).click();
+  await edit(page, store => {
+    const url = document.createElement("canvas").toDataURL();
+    for (const id of ["Apple", "Pear"]) store.getState().registerAsset(id, { name: id, url, width: 300, height: 150 });
+  });
+  await page.getByLabel("Pin Pear").click();
+  await expect(page.locator('[aria-label^="Pin "]').first()).toHaveAttribute("aria-label", "Pin Pear");
+  const input = page.getByLabel("Search your media");
+  await input.fill("Apple");
+  await input.press("Enter");
+  await input.fill("");
+  await page.getByText("Recent searches", { exact: true }).click();
+  await page.getByRole("button", { name: "Apple", exact: true }).first().click();
+  await expect(input).toHaveValue("Apple");
+});
+
+test("resize sections, filter layers and toggle multiple layers", async ({ page }) => {
+  await page.goto("/#/editor");
+  const divider = page.getByRole("separator", { name: "Resize pages and layers" });
+  await divider.press("ArrowDown");
+  await expect(divider).toHaveAttribute("aria-valuenow", "45");
+  await page.reload();
+  await expect(divider).toHaveAttribute("aria-valuenow", "45");
+  await page.evaluate(async () => {
+    const { useEditorStore } = await import("/src/model/store.ts");
+    const { createTextLayer } = await import("/src/model/document.ts");
+    const layers = [1, 2].map(i => createTextLayer({ text: "Item " + i, x: 0, y: 100*i, width: 500 }));
+    useEditorStore.getState().updateSlide({ layers });
+    useEditorStore.getState().selectLayers(layers.map(item => item.id));
+  });
+  await page.getByTitle("Hide selected layers").click();
+  await page.getByLabel("Filter layers", { exact: true }).selectOption("hidden");
+  await expect(page.locator("[data-layer-row]")).toHaveCount(2);
+  await page.getByTitle("Show selected layers").click();
+  await expect(page.locator("[data-layer-row]")).toHaveCount(0);
 });

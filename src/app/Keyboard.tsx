@@ -1,3 +1,4 @@
+import { leaveIsolation, scopedSlide, useIsolation } from "../model/isolation";
 import { useEffect, useRef } from "react";
 import { exportActivePng } from "../export/png";
 import { ingestImage } from "../lib/image-ingest";
@@ -28,7 +29,7 @@ export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() =>
     const copy = (event: ClipboardEvent) => {
       if (isTyping(event.target) || !event.clipboardData || document.querySelector('[role="dialog"][data-state="open"],[role="menu"]')) return;
       const state = useEditorStore.getState();
-      const page = activeSlide(state);
+      const page = scopedSlide(activeSlide(state), useIsolation.getState().scope);
       if (!page || state.cleanView || !state.selectedLayerIds.length) return;
       const byId = new Map(page.layers.map(layer => [layer.id, layer]));
       const roots = state.selectedLayerIds.filter(id => {
@@ -52,7 +53,7 @@ export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() =>
       if (!typing && !target?.closest('[role="menu"]') && (event.ctrlKey || event.metaKey) && !event.altKey) {
         if (event.key.toLowerCase() === "a" && !event.shiftKey) {
           const state = useEditorStore.getState();
-          const page = activeSlide(state);
+          const page = scopedSlide(activeSlide(state), useIsolation.getState().scope);
           if (page) { event.preventDefault(); state.selectLayers(selectableLayerRoots(page.layers)); }
           return;
         }
@@ -63,6 +64,12 @@ export function Keyboard({ beforeExport }: { beforeExport?: () => Promise<(() =>
         }
       }
 
+      if (document.querySelector('[role="menu"]')) return;
+      if (!typing && event.key === "Escape" && useIsolation.getState().scope) {
+        leaveIsolation();
+        event.preventDefault();
+        return;
+      }
       if (event.key === "Escape" && useEditorStore.getState().activeTool !== "move") {
         useEditorStore.getState().setActiveTool("move");
         return;

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("custom watermark shows the brand above the handle and survives reload", async ({ page }) => {
   await page.goto("/#/editor");
-  const ready = page.getByText("Saved", { exact: true }).first();
+  const ready = page.getByText("Saved locally", { exact: true }).first();
   await ready.waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();

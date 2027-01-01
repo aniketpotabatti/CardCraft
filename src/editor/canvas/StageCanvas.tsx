@@ -1,3 +1,5 @@
+import { isolate, leaveIsolation, scopedSlide, useIsolation } from "../../model/isolation";
+import { usePreferences } from "../../app/EditorPreferences";
 import { commitTransform, cropWheel, hitLayers } from "./canvas-interactions";
 import { LayoutHandles } from "./LayoutHandles";
 import { renderCrop, useImageComparison } from "./image-edit";
@@ -131,7 +133,10 @@ export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype
   const project = snapshot?.project ?? liveProject;
   const loadedProjectFonts = useEditorStore(state => state.loadedProjectFonts);
   const liveSlide = useEditorStore((s) => activeSlide(s));
-  const slide = snapshot?.slide ?? liveSlide;
+  const scope = useIsolation(state => state.scope);
+  const previewing = useEditorStore(state => state.cleanView || state.exporting);
+  const slide = useMemo(() => snapshot?.slide ?? scopedSlide(liveSlide, previewing ? undefined : scope),
+    [snapshot, liveSlide, previewing, scope]);
   const renderLayers = useMemo(() => {
     const layers = slide?.layers ?? [];
     const byId = new Map(layers.map(layer => [layer.id, layer]));
@@ -368,7 +373,7 @@ export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype
         if (layer) {
           const height = isTextLayer(layer) ? layer.fontSize * layer.lineHeight : layer.height;
           const peers = slide.layers.filter((candidate) => candidate.id !== layerId && candidate.visible !== false);
-          const snapped = snap(layer.x + dx, layer.y + dy, layer.width, height, slide, peers);
+          const snapped = snap(layer.x + dx, layer.y + dy, layer.width, height, slide, peers, usePreferences.getState().strength);
           node.x(start.x + snapped.x - layer.x);
           node.y(start.y + snapped.y - layer.y);
           setGuides(snapped.guides);
@@ -537,6 +542,8 @@ export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype
     ...(slide?.layers.some(layer => contextMenu.ids.includes(layer.id) && (isGroup(layer) || layer.groupId)) ? [{
       label: "Ungroup", icon: "ungroup" as const, onSelect: () => useEditorStore.getState().ungroupLayers(contextMenu.ids),
     }] : []),
+    { label: scope ? "Exit isolation" : "Isolate selection", icon: "select",
+      onSelect: () => scope ? leaveIsolation() : slide && isolate(slide.id, contextMenu.ids) },
     { label: "Duplicate", icon: "copy", onSelect: () => duplicateLayer(contextMenu.ids) },
     { label: "Bring to Front", icon: "front", onSelect: () => moveLayers(contextMenu.ids, "top") },
     { label: "Send to Back", icon: "back", onSelect: () => moveLayers(contextMenu.ids, "bottom") },

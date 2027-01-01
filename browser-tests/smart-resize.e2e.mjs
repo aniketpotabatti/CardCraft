@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("smart resize reviews independent copies and undoes the batch", async ({page}) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved",{exact:true}).first().waitFor();
+  await page.getByText("Saved locally",{exact:true}).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   const original=await page.evaluate(async()=>{

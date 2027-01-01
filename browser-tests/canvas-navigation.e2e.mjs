@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("drag a preview to pan and use the page switcher to open a page", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.getByRole("button", { name: "Add page", exact: true }).click();
   const canvasButton = page.getByRole("button", { name: "Toggle infinite canvas" });
   if (await canvasButton.getAttribute("aria-pressed") === "false") await canvasButton.click();

@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 async function setup(page) {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   return page.evaluate(async () => {
@@ -169,9 +169,9 @@ test("backdrop, glass, grain and shaders follow artwork and persist in presentat
     return samples.map(([x, y]) => [...ctx.getImageData(x, y, 1, 1).data]);
   }, { base64, samples });
   expect(exported).toEqual(expected);
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.reload();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   await page.evaluate(async id => (await import("/src/model/store.ts")).useEditorStore.getState().selectLayer(id), frame);

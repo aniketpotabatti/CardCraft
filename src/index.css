@@ -346,3 +346,15 @@ button:not(:disabled):active {
     scroll-margin-block: 5rem 1rem;
   }
 }
+
+/* Keep the tool menu accessible when panels narrow the canvas. */
+@container (max-width: 590px) {
+  #cardcraft-main [data-optional-tool] { display: none; }
+}
+@container (max-width: 415px) {
+  #cardcraft-main [data-tool-strip] {
+    max-width: 98cqw;
+    overflow-x: auto;
+  }
+  #cardcraft-main [data-tool-strip] > * { flex-shrink: 0; }
+}

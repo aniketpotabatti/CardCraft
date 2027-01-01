@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("numeric stroke weight renders, undoes, and persists beyond the slider range", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   const id = await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
@@ -27,10 +27,10 @@ test("numeric stroke weight renders, undoes, and persists beyond the slider rang
   await expect(field).toHaveValue("56");
   await page.keyboard.press("Control+Shift+z");
   await expect(field).toHaveValue("80.25");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.reload();
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.evaluate(async id => (await import("/src/model/store.ts")).useEditorStore.getState().selectLayer(id), id);
   await expect(field).toHaveValue("80.25");
@@ -46,7 +46,7 @@ async function selection(page) {
 
 test("dragging an unselected ellipse saves its top-left position and undoes in one step", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   const canvas = page.locator(".konvajs-content");
   await canvas.waitFor();
@@ -81,7 +81,7 @@ test("dragging an unselected ellipse saves its top-left position and undoes in o
 
 test("one undo restores a multi-selection nudge and locked layers stay in place", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
     const s = useEditorStore.getState();
@@ -104,7 +104,7 @@ test("compact inspector opens from keyboard and keeps text entry local", async (
   await page.setViewportSize({ width: 768, height: 720 });
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("c");
   const editor = page.getByRole("textbox", { name: "New comment" });
   await expect(editor).toBeInViewport();
@@ -121,7 +121,7 @@ test("compact inspector opens from keyboard and keeps text entry local", async (
 test("draw a frame, undo and redo a keyboard move, then post and resolve a pin", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("f");
   const canvas = page.locator(".konvajs-content");
   await expect(canvas).toBeVisible();

@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("place a video using the media shortcut and play it in presentation", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   const alerts = [];
   page.on("dialog", async dialog => { alerts.push(dialog.message()); await dialog.dismiss(); });
   const choosing = page.waitForEvent("filechooser");

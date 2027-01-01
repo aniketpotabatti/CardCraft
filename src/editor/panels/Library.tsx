@@ -1,3 +1,4 @@
+import { Pin } from "lucide-react";
 import { VisiblePreview } from "./VisiblePreview";
 import { ComponentLibrary } from "./ComponentLibrary";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -405,10 +406,14 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
     }
   };
 
+  const [pins, setPins] = useState<string[]>(() => {
+    const saved = readStoredJson<unknown>("cardcraft:pinned-media", []);
+    return Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
+  });
   const visibleAssets = Object.entries(assets).filter(([id, asset]) =>
     !asset.isFont && (mediaFolder === "__all__" || (mediaFolder === "__unfiled__" ? !asset.folder : asset.folder === mediaFolder)) &&
     `${asset.name ?? "saved image"} ${asset.width ?? ""} ${asset.height ?? ""} ${id}`.toLowerCase().includes(mediaQuery.trim().toLowerCase())
-  );
+  ).sort(([a], [b]) => Number(pins.includes(b)) - Number(pins.includes(a)));
   const visibleComponents = components.filter((component) => component.name.toLowerCase().includes(componentQuery.trim().toLowerCase()));
   const folders = [...new Set([...customFolders, ...Object.values(assets).map((asset) => asset.folder).filter((folder): folder is string => !!folder)])];
 
@@ -441,6 +446,19 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
     components: [componentQuery, setComponentQuery], styles: [styleQuery, setStyleQuery],
     media: mediaSource === "stock" ? [stockQuery, setStockQuery] as const : [mediaQuery, setMediaQuery] as const,
   } as const;
+  const historyKey = "cardcraft:search:" + activeTab + (activeTab === "media" ? ":" + mediaSource : "");
+  const [history, setHistory] = useState<Record<string, string[]>>({});
+  const saved = history[historyKey] ?? readStoredJson<string[]>(historyKey, []);
+  const recent = Array.isArray(saved) ? saved.filter(value => typeof value === "string").slice(0, 5) : [];
+  function saveHistory(values: string[]) {
+    setHistory(current => ({ ...current, [historyKey]: values }));
+    writeStoredValue(historyKey, JSON.stringify(values));
+  }
+  function remember(target: EventTarget) {
+    if (!(target instanceof HTMLInputElement && target.matches("[data-workspace-search]"))) return;
+    const value = target.value.trim();
+    if (value) saveHistory([value, ...recent.filter(item => item !== value)].slice(0, 5));
+  }
   const visibleTextPresets = TEXT_PRESETS.filter(preset =>
     `${preset.name} ${preset.lines.map(line => line.fontFamily).join(" ")}`.toLowerCase().includes(textQuery.trim().toLowerCase()));
   return (
@@ -461,9 +479,18 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
       </nav>
 
       {/* Tab Panels */}
-      <div ref={scrollArea} role="region" aria-label="Asset previews" className="min-h-0 flex-1 overflow-y-auto p-3" onScroll={event => {
+      <div onBlurCapture={event => remember(event.target)}
+        onKeyDownCapture={event => { if (event.key === "Enter") remember(event.target); }} ref={scrollArea} role="region" aria-label="Asset previews" className="min-h-0 flex-1 overflow-y-auto p-3" onScroll={event => {
         positions.current[activeTab] = event.currentTarget.scrollTop;
       }}>
+        {!activeSearch[activeTab][0] && recent.length > 0 && (
+          <details className="mb-2 text-xs text-[var(--text-secondary)]">
+            <summary className="cursor-pointer">Recent searches</summary>
+            {recent.map(value => <button key={value} className="block w-full truncate py-1 text-left"
+              onClick={() => activeSearch[activeTab][1](value)}>{value}</button>)}
+            <button className="py-1 text-sky-500" onClick={() => saveHistory([])}>Clear recent searches</button>
+          </details>
+        )}
         {/* TEMPLATES TAB */}
         {activeTab === "templates" && (
           <div className="flex flex-col gap-3">
@@ -793,6 +820,13 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
                     >
                       <img src={asset.url} alt={asset.name ?? "Uploaded image"} className="size-full object-cover" />
                     </button>
+                    <button type="button" aria-pressed={pins.includes(id)} aria-label={"Pin " + (asset.name ?? "image")}
+                      className="absolute left-8 top-1 grid size-6 place-items-center rounded bg-black/75 text-white aria-pressed:bg-sky-600"
+                      onClick={() => {
+                        const next = pins.includes(id) ? pins.filter(item => item !== id) : [id, ...pins];
+                        setPins(next);
+                        writeStoredValue("cardcraft:pinned-media", JSON.stringify(next));
+                      }}><Pin size={13} /></button>
                     <label className="absolute left-1 top-1 flex size-6 cursor-pointer items-center justify-center rounded bg-black/75 text-white shadow-sm" title="Select for batch actions">
                       <input type="checkbox" checked={selectedAssetIds.includes(id)} onChange={(event) => setSelectedAssetIds((current) => event.target.checked ? [...current, id] : current.filter((selectedId) => selectedId !== id))} className="size-3.5 accent-sky-500" aria-label={`Select ${asset.name ?? "image"}`} />
                     </label>

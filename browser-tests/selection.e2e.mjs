@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("nested selection distinguishes a frame click from a deep selection", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   const stage = page.locator(".konvajs-content");
   await stage.waitFor();
@@ -36,7 +36,7 @@ test("nested selection distinguishes a frame click from a deep selection", async
 test("page list opens the editor and background, workspace and Escape clear layer selection", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.getByTitle("Add page", { exact: true }).first().click();
   await expect(page.locator(".konvajs-content")).toBeVisible();
   const pageRows = page.locator("button[aria-current=page]");
@@ -72,7 +72,7 @@ test("page list opens the editor and background, workspace and Escape clear laye
 test("a named frame exposes child spacing and a path back to its page", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
@@ -100,7 +100,7 @@ test("a named frame exposes child spacing and a path back to its page", async ({
 test("selection colors narrow a mixed selection to matching layers", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   const ids = await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");

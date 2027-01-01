@@ -1,3 +1,5 @@
+import { isolate, leaveIsolation, scopedSlide, useIsolation } from "../../model/isolation";
+import { readStoredJson, writeStoredValue } from "../../lib/safe-storage";
 import { BrandManager } from "./BrandManager";
 import { pageName, layerName } from "../../model/names";
 import { frameAncestors, isFrame, isGroup, layerIsLocked, orderedLayers, subtreeIds } from "../../model/frames";
@@ -17,6 +19,10 @@ import type { Slide } from "../../model/types";
 
 export function FigmaLeftSidebar({ onOpenPage, active, onExportSection }: { onExportSection: (name: string) => void; onOpenPage: () => void; active: boolean }) {
   const [query, setQuery] = useState("");
+  const [split, setSplit] = useState(() => {
+    const value = readStoredJson<number>("cardcraft:page-split", 40);
+    return Number.isFinite(value) ? Math.min(75, Math.max(20, value)) : 40;
+  });
   const [pagesCollapsed, setPagesCollapsed] = useState(false);
   const [layersCollapsed, setLayersCollapsed] = useState(false);
   const slides = useEditorStore(state => state.project.slides);
@@ -74,8 +80,9 @@ export function FigmaLeftSidebar({ onOpenPage, active, onExportSection }: { onEx
       </button>)}
       {!match.length && <p role="status" className="p-2 text-xs">No matching pages or layers.</p>}
     </div>}
-    <div hidden={Boolean(term)} className={term ? "hidden" : "min-h-0 flex-1 overflow-y-auto"}>
-      <section className="border-b border-[var(--border-base)]">
+    <div hidden={Boolean(term)} className={term ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+      <section className="flex min-h-0 flex-col border-b border-[var(--border-base)]"
+        style={{ flex: pagesCollapsed ? "none" : layersCollapsed ? 1 : "0 0 " + split + "%" }}>
         <div className="flex items-center justify-between px-3 py-2">
           <button type="button" aria-expanded={!pagesCollapsed} onClick={() => setPagesCollapsed(!pagesCollapsed)}
             className="flex items-center gap-1.5 text-xs font-semibold">
@@ -83,16 +90,39 @@ export function FigmaLeftSidebar({ onOpenPage, active, onExportSection }: { onEx
           </button>
           <PagesHeaderActions onOpenPage={onOpenPage} />
         </div>
-        <div hidden={pagesCollapsed}><PagesList onExportSection={onExportSection} onOpenPage={onOpenPage} /></div>
+        <div hidden={pagesCollapsed} className="min-h-0 flex-1 overflow-y-auto"><PagesList onExportSection={onExportSection} onOpenPage={onOpenPage} /></div>
       </section>
-      <section>
+      {!pagesCollapsed && !layersCollapsed && (
+        <div role="separator" aria-label="Resize pages and layers" aria-orientation="horizontal"
+          aria-valuenow={split} aria-valuemin={20} aria-valuemax={75} tabIndex={0}
+          className="flex h-2 shrink-0 touch-none cursor-row-resize items-center justify-center hover:bg-sky-500/15 focus-visible:ring-1 focus-visible:ring-sky-500"
+          onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+          onPointerMove={event => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            const rect = event.currentTarget.parentElement!.getBoundingClientRect();
+            setSplit(Math.min(75, Math.max(20, Math.round(100 * (event.clientY - rect.top) / rect.height))));
+          }}
+          onLostPointerCapture={() => writeStoredValue("cardcraft:page-split", String(split))}
+          onKeyDown={event => {
+            if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const next = event.key === "Home" ? 20 : event.key === "End" ? 75 :
+              Math.min(75, Math.max(20, split + (event.key === "ArrowUp" ? -5 : 5)));
+            setSplit(next);
+            writeStoredValue("cardcraft:page-split", String(next));
+          }}>
+          <span className="h-0.5 w-8 rounded bg-[var(--border-strong)]" />
+        </div>
+      )}
+      <section className={layersCollapsed ? "shrink-0" : "flex min-h-0 flex-1 flex-col"}>
         <div className="flex items-center px-3 py-2">
           <button type="button" aria-expanded={!layersCollapsed} onClick={() => setLayersCollapsed(!layersCollapsed)}
             className="flex items-center gap-1.5 text-xs font-semibold">
             {layersCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />} Layers
           </button>
         </div>
-        <div hidden={layersCollapsed}><LayersList onOpenPage={onOpenPage} visible={active && !layersCollapsed && !term} /></div>
+        <div hidden={layersCollapsed} className="min-h-0 flex-1 overflow-y-auto"><LayersList onOpenPage={onOpenPage} visible={active && !layersCollapsed && !term} /></div>
       </section>
     </div>
   </div>;
@@ -274,7 +304,12 @@ function SortablePageItem({
 }
 
 function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: boolean }) {
-  const slide = useEditorStore((state) => activeSlide(state));
+  const live = useEditorStore(state => activeSlide(state));
+  const scope = useIsolation(state => state.scope);
+  const slide = scopedSlide(live, scope);
+  useEffect(() => {
+    if (scope && (scope.page !== live?.id || live === slide)) leaveIsolation();
+  }, [scope, live, slide]);
   const selected = useEditorStore((state) => state.selectedLayerIds);
   const selectLayer = useEditorStore((state) => state.selectLayer);
   const toggleLayer = useEditorStore((state) => state.toggleLayer);
@@ -287,7 +322,17 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
   const rows = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const selectLayers = useEditorStore(state => state.selectLayers);
-  const filtered = orderedLayers(layers, true).filter(layer => !frameAncestors(layer, byId).some(parent => collapsed.has(parent.id)));
+  const [filter, setFilter] = useState("all");
+  const filtered = orderedLayers(layers, true).filter(layer => {
+    if (filter === "all") return !frameAncestors(layer, byId).some(parent => collapsed.has(parent.id));
+    if (filter === "hidden") return layer.visible === false;
+    if (filter === "locked") return layerIsLocked(layer, byId);
+    if (filter === "selected") return selected.includes(layer.id);
+    return (isGroup(layer) ? "group" : isFrame(layer) ? "frame" : layer.type) === filter;
+  });
+  function setVisibility(visible: boolean) {
+    useEditorStore.getState().updateLayers(selected.map(id => ({ id, patch: { visible } })));
+  }
 
   const virtual=filtered.length>80;
   const rowHeight=36;
@@ -351,6 +396,25 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
 
   return (
     <div className="flex h-full flex-col px-2 pb-2">
+      <div className="mb-1 flex shrink-0 items-center gap-1">
+        <select aria-label="Filter layers" value={filter} onChange={event => {
+          setFilter(event.target.value);
+          event.target.closest(".overflow-y-auto")?.scrollTo(0, 0);
+        }} className="h-7 min-w-0 flex-1 rounded-md bg-[var(--bg-input)] px-2 text-xs">
+          <option value="all">All layers</option>
+          {["text", "image", "shape", "frame", "group", "locked", "hidden", "selected"].map(value =>
+            <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+        </select>
+        {scope ? <button className="text-xs text-sky-500" onClick={leaveIsolation}>Exit isolation</button>
+          : selected.length > 0 && slide && <button title="Isolate selection" className="text-xs"
+            onClick={() => { onOpenPage(); isolate(slide.id, selected); }}>Isolate</button>}
+        {selected.length > 1 && [true, false].map(show => (
+          <button key={String(show)} title={show ? "Show selected layers" : "Hide selected layers"}
+            className="rounded p-1.5 hover:bg-sky-500/10" onClick={() => setVisibility(show)}>
+            {show ? <Eye size={14} /> : <EyeOff size={14} />}
+          </button>
+        ))}
+      </div>
       <div ref={rows}>
         {filtered.length ? (
           <div className="grid gap-0.5" style={virtual?{
@@ -368,7 +432,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                 <div
                   key={layer.id}
                   data-layer-row={layer.id} data-selected={isSelected}
-                  style={{ paddingInlineStart: 6 + frameAncestors(layer, byId).length * 12 }}
+                  style={{ boxShadow: layer.labelColor ? "inset 3px 0 " + layer.labelColor : undefined, paddingInlineStart: 6 + frameAncestors(layer, byId).length * 12 }}
                   className={`group flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
                     isSelected
                       ? "bg-[#0c8ce9]/12 font-medium text-[#0c8ce9]"
@@ -454,6 +518,15 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
                       <Menu.Trigger asChild><button type="button" aria-label={`Layer actions for ${label}`}
                         className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]"><MoreHorizontal size={13} /></button></Menu.Trigger>
                       <Menu.Portal><Menu.Content className="workspace-actions-menu" sideOffset={4}>
+                        <Menu.Sub>
+                          <Menu.SubTrigger disabled={locked}>Color label <ChevronRight size={12} /></Menu.SubTrigger>
+                          <Menu.Portal><Menu.SubContent className="workspace-actions-menu">
+                            {Object.entries({ Red: "#ef4444", Orange: "#f97316", Green: "#22c55e", Blue: "#3b82f6", Violet: "#a855f7", None: "" }).map(([name, color]) =>
+                              <Menu.Item key={name} onSelect={() => updateLayer(layer.id, { labelColor: color || undefined })}>
+                                <span className="size-3 rounded-full" style={{ background: color }} />{name}
+                              </Menu.Item>)}
+                          </Menu.SubContent></Menu.Portal>
+                        </Menu.Sub>
                         <Menu.Item disabled={locked} onSelect={() => useEditorStore.getState().moveLayer(layer.id, "up")}>Move layer up</Menu.Item>
                         <Menu.Item disabled={locked} onSelect={() => useEditorStore.getState().moveLayer(layer.id, "down")}>Move layer down</Menu.Item>
                         <Menu.Item disabled={locked || !layer.parentId} onSelect={() =>

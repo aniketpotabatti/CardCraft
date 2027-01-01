@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { readShortcutBindings } from "./shortcuts";
+import { usePreferences } from "./EditorPreferences";
+import { readStoredJson, writeStoredValue } from "../lib/safe-storage";
+import { MoreHorizontal } from "lucide-react";
+import { useEffect, useState } from "react";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { ArrowUpRight, Check, ChevronDown, Circle, Command, Hand, Hash, Image as ImageIcon, MessageSquare, Minus, MousePointer2, Paintbrush, Pencil, PenTool, Square, Star, Triangle, Type, X } from "lucide-react";
 import { isInk, primitives, type Primitive } from "../model/drawing";
@@ -40,6 +44,26 @@ export function FigmaToolbar({
     arrow: { label: "Arrow", shortcut: "Shift+L", icon: ArrowUpRight }, ellipse: { label: "Ellipse", shortcut: "O", icon: Circle },
     polygon: { label: "Polygon", shortcut: "", icon: Triangle }, star: { label: "Star", shortcut: "", icon: Star },
   };
+  const hidden = usePreferences(state => state.hidden);
+  const [recent, setRecent] = useState<string[]>(() => {
+    const values = readStoredJson<string[]>("cardcraft:recent-tools", []);
+    return Array.isArray(values) ? values : [];
+  });
+  useEffect(() => {
+    if (activeTool === "move") return;
+    setRecent(previous => [activeTool, ...previous.filter(id => id !== activeTool)].slice(0, 4));
+  }, [activeTool]);
+  useEffect(() => { writeStoredValue("cardcraft:recent-tools", JSON.stringify(recent)); }, [recent]);
+  const names: Record<FigmaTool, string> = {
+    move: "Move", hand: "Hand", frame: "Frame", text: "Text", comments: "Comments",
+    pen: "Pen", pencil: "Pencil", brush: "Brush", rect: "Rectangle", ellipse: "Ellipse",
+    polygon: "Polygon", star: "Star", line: "Line", arrow: "Arrow",
+  };
+  function activate(tool: FigmaTool) {
+    if (tool === "comments") return onToggleComments();
+    if (tool === "text") onAddText();
+    onSelectTool(tool);
+  }
   const current = primitives.find(tool => tool === activeTool) ?? lastShape;
   const ShapeIcon = shapeTools[current].icon;
   const isToolActive = (tool: FigmaTool) => activeTool === tool;
@@ -65,7 +89,7 @@ export function FigmaToolbar({
       >
         <MousePointer2 className="size-4" />
       </button>
-      <button type="button" title="Hand (H)" aria-label="Hand (H)" aria-pressed={isToolActive("hand")} disabled={disabled}
+      <button type="button" style={{ display: hidden.includes("hand") ? "none" : undefined }} data-optional-tool title="Hand (H)" aria-label="Hand (H)" aria-pressed={isToolActive("hand")} disabled={disabled}
         className={`${baseButton} px-2 ${isToolActive("hand") ? activeButton : inactiveButton}`}
         onClick={() => onSelectTool("hand")}>
         <Hand className="size-4" />
@@ -80,7 +104,7 @@ export function FigmaToolbar({
           onSelectTool("frame");
 
         }}
-        title="Frame (F / A)"
+        style={{ display: hidden.includes("frame") ? "none" : undefined }} data-optional-tool title="Frame (F / A)"
         disabled={disabled}
         aria-pressed={isToolActive("frame")}
         className={`${baseButton} size-8 place-items-center ${isToolActive("frame") ? activeButton : inactiveButton}`}
@@ -88,7 +112,7 @@ export function FigmaToolbar({
         <Hash className="size-4" />
       </button>
 
-      <button type="button" title={shapeTools[current].label} aria-pressed={activeTool === current} className={baseButton + " px-2 " + (activeTool === current ? activeButton : inactiveButton)} onClick={() => onSelectTool(current)}><ShapeIcon className="size-4" /></button>
+      <button type="button" aria-label={shapeTools[current].label} title={[shapeTools[current].label, shapeTools[current].shortcut].filter(Boolean).join(" · ")} aria-pressed={activeTool === current} className={baseButton + " px-2 " + (activeTool === current ? activeButton : inactiveButton)} onClick={() => onSelectTool(current)}><ShapeIcon className="size-4" /></button>
       <Dropdown.Root><Dropdown.Trigger asChild><button title="Shape tools menu" aria-label="Shape tools menu" className={baseButton + " w-4 " + inactiveButton}><ChevronDown size={12} /></button></Dropdown.Trigger>
         <Dropdown.Portal><Dropdown.Content side="top" sideOffset={10} align="start" aria-label="Shape tools" className="z-50 min-w-52 rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface)] p-1.5 text-xs text-[var(--text-main)] shadow-xl">
           {primitives.map(tool => { const { label, shortcut, icon: Icon } = shapeTools[tool]; return <Dropdown.Item key={tool} onSelect={() => { setLastShape(tool); onSelectTool(tool); }} className="flex h-7 cursor-default items-center gap-2 rounded px-2 outline-none data-[highlighted]:bg-sky-600 data-[highlighted]:text-white">
@@ -104,7 +128,7 @@ export function FigmaToolbar({
           onAddText();
           onSelectTool("text");
         }}
-        title="Text (T)"
+        style={{ display: hidden.includes("text") ? "none" : undefined }} data-optional-tool title={"Text (" + (readShortcutBindings().addText ?? "T") + ")"}
         disabled={disabled}
         aria-pressed={isToolActive("text")}
         className={`${baseButton} size-8 place-items-center ${isToolActive("text") ? activeButton : inactiveButton}`}
@@ -112,9 +136,9 @@ export function FigmaToolbar({
         <Type className="size-4" />
       </button>
 
-      <div className="hidden lg:flex">{inkTools.map(({ id, label, Icon }) =>
+      <div data-optional-tool className="hidden lg:flex">{inkTools.filter(tool => !hidden.includes(tool.id)).map(({ id, label, Icon }) =>
         <button key={id} title={label} aria-label={label} aria-pressed={activeTool === id} onClick={() => selectInk(id)} className={baseButton + " size-8 " + (activeTool === id ? activeButton : inactiveButton)}><Icon size={16} /></button>)}</div>
-      <div className="flex lg:hidden">
+      <div data-optional-tool className="flex lg:hidden" style={{ display: hidden.includes(currentInk.id) ? "none" : undefined }}>
         <button title={currentInk.label} aria-pressed={isInk(activeTool)} onClick={() => selectInk(currentInk.id)} className={baseButton + " size-8 " + (isInk(activeTool) ? activeButton : inactiveButton)}><currentInk.Icon size={16} /></button>
         <Dropdown.Root><Dropdown.Trigger asChild><button aria-label="Drawing tools menu" className={baseButton + " w-4"}><ChevronDown size={12} /></button></Dropdown.Trigger>
           <Dropdown.Portal><Dropdown.Content side="top" sideOffset={8} className="z-50 rounded-lg border border-[var(--border-base)] bg-[var(--bg-surface)] p-1 shadow-lg">
@@ -135,7 +159,7 @@ export function FigmaToolbar({
       <button
         type="button"
         onClick={onToggleComments}
-        title="Comments (C)"
+        style={{ display: hidden.includes("comments") ? "none" : undefined }} data-optional-tool title="Comments (C)"
         disabled={disabled}
         aria-pressed={commentsActive}
         className={`${baseButton} size-8 place-items-center ${commentsActive ? activeButton : inactiveButton}`}
@@ -143,7 +167,20 @@ export function FigmaToolbar({
         <MessageSquare className="size-4" />
       </button>
 
-      {/* 8. Dev Mode Toggle (</>) */}
+      <Dropdown.Root>
+        <Dropdown.Trigger asChild><button title="More tools and customization" className={baseButton + " size-8 " + inactiveButton}><MoreHorizontal size={16} /></button></Dropdown.Trigger>
+        <Dropdown.Portal><Dropdown.Content side="top" sideOffset={8} className="workspace-actions-menu max-h-[75vh] overflow-y-auto">
+          <Dropdown.Label className="px-2 py-1 text-xs opacity-60">Recent tools</Dropdown.Label>
+          {recent.filter(id => Object.hasOwn(names, id)).map(id => <Dropdown.Item key={id} onSelect={() => activate(id as FigmaTool)}>{names[id as FigmaTool]}</Dropdown.Item>)}
+          <Dropdown.Label className="px-2 py-1 text-xs opacity-60">Tools · check to pin</Dropdown.Label>
+          {(["hand","frame","text","pen","brush","pencil","comments"] as const).map(id =>
+            <div className="flex items-center gap-2 px-2" key={id}>
+              <Dropdown.Item className="flex-1" onSelect={() => activate(id)}>{names[id]}</Dropdown.Item>
+              <input type="checkbox" aria-label={"Pin " + names[id]} checked={!hidden.includes(id)}
+                onChange={event => usePreferences.setState({ hidden: event.target.checked ? hidden.filter(item => item !== id) : [...hidden, id] })} />
+            </div>)}
+        </Dropdown.Content></Dropdown.Portal>
+      </Dropdown.Root>
       <button
         type="button"
         onClick={onOpenCommands}

@@ -5,7 +5,7 @@ const pageRow = (page, name) => page.getByRole("button", { name, exact: true })
 
 async function openEditor(page) {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await pageRow(page, "Page 1").click();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
@@ -29,7 +29,7 @@ test("page actions delete the selected page, recover it after reload, and expose
   await expect(page.getByRole("button", { name: "Undo page deletion" })).toBeVisible();
   await expect(pageRow(page, "Page 1")).toHaveAttribute("aria-current", "page");
   await expect(pageRow(page, "Launch cover")).toHaveCount(0);
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.reload();
   await page.getByRole("button", { name: "Recently deleted (1)", exact: true }).click();
   await page.getByRole("button", { name: "Restore Launch cover" }).click();

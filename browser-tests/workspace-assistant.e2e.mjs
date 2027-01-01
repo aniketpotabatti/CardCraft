@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 async function openEditor(page) {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
 }

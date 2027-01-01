@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({page}) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", {exact:true}).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
 });
@@ -42,9 +42,9 @@ test("property search, keyboard arithmetic, scrubbing, reset and remembered sect
   await expect(field("X")).toHaveValue("0");
   await heading("Position").click();
   await expect(field("X")).toHaveCount(0);
-  await page.getByText("Saved", {exact:true}).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.reload();
-  await page.getByText("Saved", {exact:true}).first().waitFor();
+  await expect(page.getByTitle("Save status and recovery")).toBeEnabled();
   await page.evaluate(async () => (await import("/src/model/store.ts")).useEditorStore.getState().addShape("rect"));
   await expect(heading("Position").getByRole("button")).toHaveAttribute("aria-expanded","false");
 });

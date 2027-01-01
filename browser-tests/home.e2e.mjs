@@ -47,7 +47,7 @@ test("startup choices respect root visits and direct links", async ({page})=>{
   await page.goto("/?source=github");
   await expect(page).toHaveURL(/#\/editor\/.+/);
   await page.getByLabel("Project name").fill("Fresh canvas");
-  await expect(page.getByText("Saved",{exact:true}).first()).toBeVisible();
+  await expect(page.getByText("Saved locally",{exact:true}).first()).toBeVisible();
   await page.getByTitle("Go to workspace").click();
   await page.getByRole("button",{name:"Settings",exact:true}).click();
   await page.getByLabel("On startup").selectOption("editor");

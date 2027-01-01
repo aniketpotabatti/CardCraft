@@ -201,6 +201,7 @@ export interface TextLayer extends LayerShadow {
   role?: TextRole;
   slotId?: string | null;
   visible?: boolean;
+  labelColor?: string;
   locked?: boolean;
   groupId?: string;
   prototypeTargetSlideId?: string;
@@ -232,6 +233,7 @@ export interface ImageLayer extends LayerShadow {
   flipX?: boolean;
   flipY?: boolean;
   visible?: boolean;
+  labelColor?: string;
   locked?: boolean;
   groupId?: string;
   prototypeTargetSlideId?: string;
@@ -280,6 +282,7 @@ export interface ShapeLayer extends LayerShadow {
   flipX?: boolean;
   flipY?: boolean;
   visible?: boolean;
+  labelColor?: string;
   locked?: boolean;
   groupId?: string;
   prototypeTargetSlideId?: string;

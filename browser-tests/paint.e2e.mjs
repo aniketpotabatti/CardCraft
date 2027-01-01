@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 async function setup(page) {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   await expect.poll(() => page.evaluate(async () => Boolean((await import("/src/editor/canvas/stage-ref.ts")).getStudioStage()))).toBe(true);
@@ -61,10 +61,10 @@ test("fill and stroke reuse the picker and preserve paint through edits, undo an
   await page.getByRole("button", { name: "Add stroke", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "stroke color picker" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.reload();
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.evaluate(async id => (await import("/src/model/store.ts")).useEditorStore.getState().selectLayer(id), id);
   await expect(page.getByRole("button", { name: "Edit fill paint 2" })).toContainText("#0000FF · 50%");

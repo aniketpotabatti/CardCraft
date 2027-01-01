@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 
 async function setup(page, shape = "pen") {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   return page.evaluate(async shape => {
@@ -56,9 +56,9 @@ test("restyles the same path, preserves dynamic marks after reload, and previews
   await page.getByLabel("Smoothing (%)").fill("30");
   const dynamic = await capture(page, id);
   expect(dynamic.data).not.toEqual(tapered.data);
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.reload();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   await page.evaluate(async id => (await import("/src/model/store.ts")).useEditorStore.getState().selectLayer(id), id);

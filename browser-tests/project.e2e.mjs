@@ -23,7 +23,7 @@ async function openFile(page, file) {
 
 test("copying a 100-page project preserves comment anchors and prototype destinations", async ({ page }, info) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   const original = await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
     const s = useEditorStore.getState();
@@ -48,7 +48,7 @@ test("copying a 100-page project preserves comment anchors and prototype destina
 
 test("a backup missing a referenced image reports the error and keeps the open project", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   const project = await page.evaluate(async () => (await import("/src/model/store.ts")).useEditorStore.getState().project);
   project.slides[0].background = { kind: "image", assetId: "missing", blur: 0, dim: 0, crop: { x: 0.5, y: 0.5, zoom: 1 } };
   await openFile(page, { name: "missing.cardcraft", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ project })) });
@@ -66,7 +66,7 @@ test("switching projects preserves the edited project after reload", async ({ pa
   await page.getByRole("button", { name: "New project" }).click();
   await expect(name).not.toHaveValue("Poster A");
   await name.fill("Poster B");
-  await expect(page.getByText("Saved", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Saved locally", { exact: true }).first()).toBeVisible();
   await page.reload();
   await expect(name).toHaveValue("Poster B");
   await page.getByTitle("Open saved projects").click();
@@ -77,7 +77,7 @@ test("switching projects preserves the edited project after reload", async ({ pa
 test("an aborted import transaction keeps the active project on reload", async ({ page }) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").fill("Working project");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   const project = await page.evaluate(async () => (await import("/src/model/store.ts")).useEditorStore.getState().project);
   const imported = { ...project, id: "aborted-import", name: "Incoming project" };
   await openFile(page, { name: "incoming.cardcraft", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ project: imported })) });
@@ -99,7 +99,7 @@ test("an aborted import transaction keeps the active project on reload", async (
 test("a downloaded project restores its embedded image in fresh browser storage", async ({ page, browser }, info) => {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").fill("Image backup");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 8;

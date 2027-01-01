@@ -1,3 +1,4 @@
+import { readStoredJson, writeStoredValue } from "../lib/safe-storage";
 import { useMemo, useState } from "react";
 import { ArrowRight, Command, Search } from "lucide-react";
 import { Input } from "./ui";
@@ -12,7 +13,27 @@ export interface PaletteCommand {
 export function CommandPalette({ open, onClose, commands }: { open: boolean; onClose: () => void; commands: PaletteCommand[] }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const filtered = useMemo(() => commands.filter((command) => `${command.label} ${command.group}`.toLowerCase().includes(query.trim().toLowerCase())), [commands, query]);
+  const [recent, setRecent] = useState<string[]>(() => {
+    const saved = readStoredJson<string[]>("cardcraft:commands", []);
+    return Array.isArray(saved) ? saved.slice(0, 6) : [];
+  });
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    function score(command: PaletteCommand) {
+      const text = (command.label + " " + command.group).toLowerCase();
+      if (!term) return recent.includes(command.id) ? recent.indexOf(command.id) : recent.length;
+      const exact = text.indexOf(term);
+      if (exact !== -1) return exact;
+      let cursor = 0;
+      for (const char of term) {
+        const next = text.indexOf(char, cursor);
+        if (next < 0) return Infinity;
+        cursor = next + 1;
+      }
+      return 1000 + cursor;
+    }
+    return commands.filter(item => Number.isFinite(score(item))).sort((a, b) => score(a) - score(b));
+  }, [commands, query, recent]);
 
   if (!open) return null;
   const close = () => { setQuery(""); setActive(0); onClose(); };
@@ -20,6 +41,9 @@ export function CommandPalette({ open, onClose, commands }: { open: boolean; onC
     const command = filtered[index];
     if (!command) return;
     close();
+    const next = [command.id, ...recent.filter(id => id !== command.id)].slice(0, 6);
+    setRecent(next);
+    writeStoredValue("cardcraft:commands", JSON.stringify(next));
     command.run();
   };
 
@@ -37,7 +61,7 @@ export function CommandPalette({ open, onClose, commands }: { open: boolean; onC
       </div>
       <div className="max-h-[55vh] overflow-y-auto p-2">
         {filtered.length ? filtered.map((command, index) => <button key={command.id} type="button" onMouseEnter={() => setActive(index)} onClick={() => run(index)} className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left ${active === index ? "bg-sky-500/15 text-[var(--text-main)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)]"}`}>
-          <Command className="size-3.5 shrink-0 opacity-60" /><span className="min-w-0 flex-1 truncate text-xs">{command.label}</span><span className="text-[9px] text-[var(--text-muted)]">{command.group}</span>{active === index && <ArrowRight className="size-3.5 text-sky-400" />}
+          <Command className="size-3.5 shrink-0 opacity-60" /><span className="min-w-0 flex-1 truncate text-xs">{command.label}</span><span className="text-[9px] text-[var(--text-muted)]">{!query && recent.includes(command.id) ? "Recent" : command.group}</span>{active === index && <ArrowRight className="size-3.5 text-sky-400" />}
         </button>) : <p className="p-8 text-center text-xs text-[var(--text-muted)]">No matching actions.</p>}
       </div>
       <div className="flex justify-between border-t border-[var(--border-base)] px-3 py-2 text-[9px] text-[var(--text-muted)]"><span>↑↓ to navigate · Enter to run</span><span>Ctrl/⌘ K</span></div>

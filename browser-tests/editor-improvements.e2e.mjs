@@ -4,7 +4,7 @@ import { unzipSync, strFromU8 } from "fflate";
 
 async function openEditor(page) {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
 }

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 test("canvas supports keyboard selection, zoom, overlap selection and measured spacing", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.getByRole("button", { name: "Page 1", exact: true }).and(page.locator('[aria-roledescription="sortable"]')).click();
   await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
@@ -43,7 +43,7 @@ test("canvas supports keyboard selection, zoom, overlap selection and measured s
 
 test("carousel sections duplicate, move, and export only their pages after preflight", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.getByRole("button", { name: "Page 1", exact: true }).and(page.locator('[aria-roledescription="sortable"]')).click();
   await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");
@@ -73,7 +73,7 @@ test("carousel sections duplicate, move, and export only their pages after prefl
 
 test("replacing a canvas image retains the layer identity and framing", async ({ page }) => {
   await page.goto("/#/editor");
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.getByRole("button", { name: "Page 1", exact: true }).and(page.locator('[aria-roledescription="sortable"]')).click();
   const fixture = await page.evaluate(async () => {
     const { useEditorStore } = await import("/src/model/store.ts");

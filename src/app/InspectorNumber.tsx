@@ -1,3 +1,4 @@
+import { units, usePreferences } from "./EditorPreferences";
 import { useRef, useState } from "react";
 import { applySliderChange, beginSliderDrag } from "../model/slider-history";
 
@@ -44,11 +45,21 @@ type Props = {
 };
 
 export function InspectorNumber({label, unit, value, reset, min = -100000, max = 100000, onChange}: Props) {
+  const preference = usePreferences(s => s.unit);
+  const display = !unit && ["X", "Y", "W", "H", "Width", "Height"].includes(label) ? preference : "px";
+  const scale = units[display];
+  if (scale !== 1) {
+    unit = display;
+    if (value !== undefined) value = Number((value / scale).toFixed(5));
+    if (reset !== undefined) reset /= scale;
+    min /= scale;
+    max /= scale;
+  }
   const [draft, setDraft] = useState<string>();
   const drag = useRef<{x: number; value: number} | null>(null);
   function change(next: number) {
     const bounded = Math.min(max, Math.max(min, next));
-    if (bounded !== value) onChange(bounded);
+    if (bounded !== value) onChange(bounded * scale);
   }
   function commit() {
     if (draft === undefined) return;

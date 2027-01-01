@@ -10,6 +10,8 @@ vi.mock("../lib/idb", async (load) => ({
 it("writes the pending edit and the newly active project together on switch", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("document", { hidden: false });
+  vi.stubGlobal("localStorage", { setItem: vi.fn(), removeItem: vi.fn(), getItem: () => null });
   const initial = useEditorStore.getState();
   try {
     useEditorStore.setState({ hydrated: true });

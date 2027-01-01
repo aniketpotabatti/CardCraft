@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 async function addVector(page) {
   await page.goto("/#/editor");
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.locator(".konvajs-content").waitFor();
   return page.evaluate(async () => {
@@ -52,10 +52,10 @@ test("paint visibility, layer opacity, crisp shadows and fractional dimensions s
   await expect.poll(() => rendered(page, id)).toMatchObject({ blur: 12 });
   await page.keyboard.press("Control+Shift+z");
   await expect.poll(() => rendered(page, id)).toMatchObject(expected);
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.reload();
   await page.getByLabel("Project name").waitFor();
-  await page.getByText("Saved", { exact: true }).first().waitFor();
+  await page.getByText("Saved locally", { exact: true }).first().waitFor();
   await page.keyboard.press("v");
   await page.evaluate(async id => (await import("/src/model/store.ts")).useEditorStore.getState().selectLayer(id), id);
   await expect(width).toHaveValue("246.37");
