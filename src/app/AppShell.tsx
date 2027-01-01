@@ -1,3 +1,4 @@
+import { SaveIndicator } from "./SaveIndicator";
 import { createProject } from "../model/document";
 import { chooseAppearance, useAppearance } from "./appearance";
 import { ProjectDashboard } from "./ProjectDashboard";
@@ -142,6 +143,7 @@ export function AppShell({route}:{route:string}) {
       if (useEditorStore.getState().project !== detail.original) return;
       setConflict(detail);
       useEditorStore.setState({ project: detail.recovered });
+      if(location.hash.startsWith("#/editor/")) location.hash="/editor/"+encodeURIComponent(detail.recovered.id);
     };
     window.addEventListener("cardcraft:save-conflict", handle);
     return () => window.removeEventListener("cardcraft:save-conflict", handle);
@@ -710,7 +712,7 @@ export function AppShell({route}:{route:string}) {
     try {
       await saveProject(project);
       const latest = await readStoredProject(savedProject.id);
-      if (!latest) {
+      if (!isProjectDocument(latest)) {
         setProjectsError("This project was deleted after you opened the project list.");
         setSavedProjects(await loadProjects());
         return;
@@ -917,16 +919,13 @@ export function AppShell({route}:{route:string}) {
         <Button variant="ghost" className="h-8 px-2" onClick={() => { location.hash="/projects"; }} title="Open saved projects"><FolderOpen className="size-3.5" /></Button>
         <Button variant="ghost" className="hidden xl:inline-flex" onClick={()=>setProductionTool("carousel")} title="Carousel editor">Carousel</Button>
         <div className="h-5 w-px bg-[var(--border-base)]" />
-        <Input value={name} onChange={(event) => setProjectName(event.target.value)} aria-label="Project name" className="h-8 w-24 min-w-0 border-transparent bg-transparent text-xs font-semibold focus:border-sky-500 sm:w-40 lg:w-56" />
+        <Input value={name} onChange={(event) => setProjectName(event.target.value)} aria-label="Project name" maxLength={500} className="h-8 w-24 min-w-0 border-transparent bg-transparent text-xs font-semibold focus:border-sky-500 sm:w-40 lg:w-56" />
         <div className="hidden items-center gap-1 border-l border-[var(--border-base)] pl-2 sm:flex">
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => useEditorStore.temporal.getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 className="size-3.5" /></Button>
           <Button variant="ghost" className="h-8 w-8 p-0" onClick={() => useEditorStore.temporal.getState().redo()} title="Redo (Ctrl+Y / Shift+Ctrl+Z)" aria-label="Redo"><Redo2 className="size-3.5" /></Button>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
-          <span className="hidden items-center gap-1.5 px-2 text-[10px] text-[var(--text-muted)] md:flex">
-            <span className={`size-1.5 rounded-full ${!hydrated || saveStatus === "saving" ? "animate-pulse bg-amber-500" : saveStatus === "error" ? "bg-rose-500" : "bg-emerald-500"}`} />
-            {saveStatus === "error" && hydrated ? <button type="button" onClick={persist} className="text-rose-500 hover:underline">Retry save</button> : !hydrated ? "Restoring…" : saveStatus === "saving" ? "Saving…" : "Saved"}
-          </span>
+          <SaveIndicator openCopy={showEditor}/>
           <Button
             variant="ghost"
             className="h-8 w-8 p-0"

@@ -37,6 +37,7 @@ export function CollaborationPanel({ open, onOpenChange, onRevealSelection }: { 
   const disconnect = useCallback(() => {
     stopSyncRef.current?.();
     stopSyncRef.current = null;
+    useEditorStore.setState({peersSynced:false});
     syncReady.current = false;
     roomOwnerRef.current = false;
     setIsRoomOwner(false);
@@ -132,7 +133,15 @@ export function CollaborationPanel({ open, onOpenChange, onRevealSelection }: { 
         }
       }
     };
-    provider.on("synced", ({ synced }) => { if (synced) shared(); });
+    let peerCount=0;
+    provider.on("peers",({webrtcPeers,bcPeers})=>{
+      peerCount=webrtcPeers.length+bcPeers.length;
+      if(!peerCount) useEditorStore.setState({peersSynced:false});
+    });
+    provider.on("synced", ({ synced }) => {
+      useEditorStore.setState({peersSynced:synced && peerCount>0});
+      if(synced) shared();
+    });
     provider.awareness.setLocalStateField("user", {
       name: name.trim() || "Designer",
       color: `hsl(${Math.abs([...name].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7)) % 360} 78% 62%)`,

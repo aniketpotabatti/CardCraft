@@ -1,3 +1,4 @@
+import { journal, previousPage, rememberPage } from "../lib/recovery";
 import { applyBrandDefaults } from "./brand";
 import { hasPageStyle, readStyle, stylePage } from "./carousel";
 import { applySlideAutoLayout } from "./responsive-layout";
@@ -98,6 +99,8 @@ interface EditorState {
   safeGuidePreset: SafeGuidePreset;
   sharedBrandLocked: boolean;
   savedBrandKits: BrandKit[];
+  saveError?: string;
+  peersSynced?: boolean;
   saveStatus: "saved" | "saving" | "error";
 }
 
@@ -325,7 +328,7 @@ export const useEditorStore = create<Store>()(
             if (saved?.slides?.length && !projectChangedDuringHydration) {
               set({
                 project: syncCounters(saved),
-                selectedSlideId: saved.slides[0].id,
+                selectedSlideId: previousPage(saved),
                 selectedLayerIds: [],
                 assets,
                 savedBrandKits,
@@ -353,31 +356,14 @@ export const useEditorStore = create<Store>()(
             // restoration fails unexpectedly.
             set({ hydrated: true, hydrationWarning: warning });
             if (get().project !== projectAtHydrationStart || invalidSavedProject) {
-              const projectToSave = get().project;
-              set({ saveStatus: "saving" });
-              void saveProject(projectToSave).then(() => {
-                if (get().project === projectToSave) set({ saveStatus: "saved" });
-              }).catch((error) => {
-                console.error("Could not save the restored project", error);
-                if (get().project === projectToSave) set({ saveStatus: "error" });
-              });
+              get().persist();
             }
           }
         })();
         return hydrationPromise;
       },
 
-      persist: () => {
-        window.clearTimeout(persistTimer);
-        const projectToSave = get().project;
-        set({ saveStatus: "saving" });
-        void saveProject(projectToSave).then(() => {
-          if (get().project === projectToSave) set({ saveStatus: "saved" });
-        }).catch((error) => {
-          console.error("Could not save the project", error);
-          if (get().project === projectToSave) set({ saveStatus: "error" });
-        });
-      },
+      persist: () => flush(),
 
       saveTextStyle: (name, source) => set(state => {
         const {fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, italic} = source;
@@ -1308,7 +1294,8 @@ export const useEditorStore = create<Store>()(
       replaceProject: (project) => {
         const current = get();
         const switching = current.project.id !== project.id;
-        const slide = (!switching && project.slides.find(item => item.id === current.selectedSlideId)) || project.slides[0];
+        const targetId = switching ? previousPage(project) : current.selectedSlideId;
+        const slide = project.slides.find(item => item.id === targetId) ?? project.slides[0];
         const selected = new Set(current.selectedLayerIds);
         set({
           project: syncCounters(project),
@@ -1345,22 +1332,57 @@ export function activeLayer(state: EditorState): Layer | undefined {
 }
 
 let persistTimer: number | undefined;
+let inFlight: Project | undefined;
+const unsaved = new Map<string,Project>();
+
+function flush() {
+  window.clearTimeout(persistTimer);
+  const {project,hydrated}=useEditorStore.getState();
+  if (!hydrated || inFlight===project) return;
+  inFlight=project;
+  unsaved.set(project.id,project);
+  useEditorStore.setState({saveStatus:"saving",saveError:undefined});
+  const outgoing=[...unsaved.values()].filter(p=>p.id!==project.id);
+  async function write() {
+    for (const previous of outgoing.slice(0,-1)) {
+      await saveProject(previous);
+      if (unsaved.get(previous.id)===previous) unsaved.delete(previous.id);
+    }
+    await saveProject(project,outgoing.at(-1));
+    for (const item of [...outgoing,project]) {
+      if (unsaved.get(item.id)===item) unsaved.delete(item.id);
+    }
+  }
+  void write().then(()=>{
+    if (useEditorStore.getState().project===project) useEditorStore.setState({saveStatus:"saved"});
+  }).catch((error:unknown)=>{
+    const saveError=error instanceof DOMException && error.name==="QuotaExceededError"
+      ? "Storage full. Export a backup or free space, then retry."
+      : error instanceof Error ? error.message : "Check browser storage permissions.";
+    if (useEditorStore.getState().project===project) useEditorStore.setState({saveStatus:"error",saveError});
+  }).finally(()=>{ if(inFlight===project) inFlight=undefined; });
+}
+
 useEditorStore.subscribe((state, prev) => {
   if (!state.hydrated) return;
-  if (state.project === prev.project) return;
+  if(state.selectedSlideId!==prev.selectedSlideId || state.project.id!==prev.project.id)
+    rememberPage(state.project,state.selectedSlideId);
+  if (state.project===prev.project) return;
   window.clearTimeout(persistTimer);
-  useEditorStore.setState({ saveStatus: "saving" });
-  const projectToSave = state.project;
-  const switched = projectToSave.id !== prev.project.id;
-  const persistRevision = () => {
-    // The untouched startup placeholder has no user edits to preserve on a late restore.
-    void saveProject(projectToSave, switched && prev.project !== initial ? prev.project : undefined).then(() => {
-      if (useEditorStore.getState().project === projectToSave) useEditorStore.setState({ saveStatus: "saved" });
-    }).catch((error) => {
-      console.error("Could not save the project", error);
-      if (useEditorStore.getState().project === projectToSave) useEditorStore.setState({ saveStatus: "error" });
-    });
-  };
-  if (switched) persistRevision();
-  else persistTimer = window.setTimeout(persistRevision, 400);
+  const switched=state.project.id!==prev.project.id;
+  unsaved.set(state.project.id,state.project);
+  const buffered=journal(state.project);
+  useEditorStore.setState({saveStatus:"saving"});
+  if(switched || !buffered || document.hidden) flush();
+  else persistTimer=window.setTimeout(flush,400);
 });
+
+if(typeof window!=="undefined") {
+  const flushPending=()=>{
+    if(useEditorStore.getState().saveStatus!=="saved") flush();
+  };
+  document.addEventListener("visibilitychange",()=>{ if(document.hidden) flushPending(); });
+  window.addEventListener("pagehide",flushPending);
+  window.addEventListener("online",flushPending);
+  window.setInterval(flushPending,30000);
+}

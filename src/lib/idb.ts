@@ -1,3 +1,5 @@
+import { isProjectDocument } from "../model/validation";
+import { checkpoint, checkpoints, committed, removeCheckpoints } from "./recovery";
 import { get, set, createStore, promisifyRequest, del, keys } from "idb-keyval";
 import type { BrandKit, Layer, Project } from "../model/types";
 
@@ -103,6 +105,9 @@ export async function readStoredProject(id: string) {
 let saveQueue = Promise.resolve();
 export function saveProject(project: Project, outgoing?: Project, assets?: Record<string, Blob>): Promise<void> {
   const write = async () => {
+    if (!isProjectDocument(project) || (outgoing && !isProjectDocument(outgoing)))
+      throw new Error("Invalid project data. Undo the last edit and retry.");
+    const backups:Project[]=[];
     const conflicts: SaveConflict[] = [];
     const written: Project[] = [];
     await projectStore("readwrite", async store => {
@@ -116,11 +121,12 @@ export function saveProject(project: Project, outgoing?: Project, assets?: Recor
           const stored = JSON.stringify(existing);
           const proposed = JSON.stringify(document);
           const baseline = baselines.get(document.id);
+          if (stored === baseline && stored !== proposed && isProjectDocument(existing)) backups.push(existing);
           // Switching away from an untouched, stale tab must preserve the newer record.
           if (document === outgoing && proposed === baseline && stored !== baseline) continue;
           if (stored !== baseline && stored !== proposed) {
             const id = crypto.randomUUID();
-            target = { ...document, id, name: document.name + " (recovered copy)" };
+            target = { ...document, id, name: document.name.slice(0,480) + " (recovered copy)" };
             if (document === project) conflicts.push({ original: document, recovered: target });
           }
         }
@@ -131,6 +137,10 @@ export function saveProject(project: Project, outgoing?: Project, assets?: Recor
       for (const [id, blob] of Object.entries(assets ?? {})) store.put(blob, ASSET_PREFIX + id);
       await committed;
     });
+    committed(project);
+    if (outgoing) committed(outgoing);
+    for (const backup of backups) void checkpoint(backup).catch(() =>
+      window.dispatchEvent(new Event("cardcraft:backup-error")));
     for (const item of written) baselines.set(item.id, JSON.stringify(item));
     for (const detail of conflicts) {
       recoveredDocuments.add(detail.original);
@@ -146,10 +156,18 @@ export async function loadProject(): Promise<Project | undefined> {
   const currentId = await get<string>(CURRENT_PROJECT_KEY);
   if (currentId) {
     const current = await readStoredProject(currentId);
+    if (isProjectDocument(current)) return current;
+    const backup=(await checkpoints(currentId))[0];
+    if (backup) {
+      const restored = {...backup.project,id:crypto.randomUUID(),name:backup.project.name.slice(0,470)+" (restored checkpoint)"};
+      if (location.hash==="#/editor/"+encodeURIComponent(currentId))
+        location.hash="/editor/"+restored.id;
+      return restored;
+    }
     if (current) return current;
   }
   const legacy = await get<Project>(PROJECT_KEY);
-  if (legacy) {
+  if (isProjectDocument(legacy)) {
     await saveProject(legacy);
     await del(PROJECT_KEY);
     return legacy;
@@ -168,11 +186,12 @@ export async function loadProjects(): Promise<Project[]> {
     allKeys.filter((key): key is string => typeof key === "string" && key.startsWith(PROJECT_PREFIX))
       .map((key) => get<Project>(key)),
   );
-  return projects.filter((project): project is Project => !!project && Array.isArray(project.slides))
+  return projects.filter((project): project is Project => isProjectDocument(project))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function deleteStoredProject(id: string): Promise<void> {
+  await removeCheckpoints(id);
   await del(PROJECT_PREFIX + id);
 }
 
