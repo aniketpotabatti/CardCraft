@@ -1,8 +1,14 @@
 # CardCraft changelog
 
-Published dates use UTC. See [GitHub releases](https://github.com/aniketpotabatti/CardCraft/releases) for published builds.
+## 0.9.0 — Performance & Scalability · 2027-01-01
 
-## 0.8.0 — Independent Export Engine
+- Defer offscreen previews and limit the number of layer rows mounted in large documents.
+- Pan the board without rerendering every page on each pointer movement.
+- Cache image adjustments and process editing previews in a worker while preserving full-resolution exports.
+- Defer loading the export canvas and release temporary image URLs after failed imports.
+- Add browser benchmarks for large projects and dense layer lists.
+
+## 0.8.0 — Independent Export Engine · 2027-01-01
 
 Exports now run on a separate canvas so you can keep editing without losing your selection or undo history.
 
@@ -16,7 +22,7 @@ Exports now run on a separate canvas so you can keep editing without losing your
 - Page, carousel, and selection exports wait for fonts and decoded images instead of relying on a fixed delay.
 - ZIP creation streams image data into archive entries instead of buffering every input file at once.
 
-## [0.7.0](https://github.com/aniketpotabatti/CardCraft/tree/v0.7.0) — Autosave & Recovery (Git tag)
+## 0.7.0 — Autosave & Recovery · 2027-01-01
 
 ### Added
 
@@ -35,7 +41,7 @@ Exports now run on a separate canvas so you can keep editing without losing your
 
 Projects and recovery copies stay in the current browser profile. Checkpoints reference local media. Export a .cardcraft project file before clearing site data or switching devices.
 
-## [0.6.0](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.6.0) — Creator workflows and startup · 2026-12-13
+## 0.6.0 — Creator workflows and startup · 2026-12-13
 
 - Added a landing page, startup routes, and light and dark appearance preferences.
 - Expanded Gemini beyond captions to draft slides, rewrite and translate text, suggest design changes, and review accessibility. Added previews, selective application, cancellation, and retry handling.
@@ -44,47 +50,47 @@ Projects and recovery copies stay in the current browser profile. Checkpoints re
 - Extended bulk generation with Excel import and column mapping. Added brand kits with logos, typography, templates, and consistency checks.
 - Updated the favicon, application metadata, and documentation.
 
-## [0.5.3](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.5.3) — Workspace and editing precision · 2026-12-12
+## 0.5.3 — Workspace and editing precision · 2026-12-12
 
 - Added a project dashboard for managing designs, templates, custom dimensions, and backups.
 - Added canvas rulers, a board minimap, viewport controls, and improved snapping.
 - Added arithmetic entry in inspector fields, variable Inter support, advanced text layout, and text outlines.
 - Refined paint rendering, inspector sections, and collaboration state handling.
 
-## [0.5.2](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.5.2) — Startup and editor reliability · 2026-12-11
+## 0.5.2 — Startup and editor reliability · 2026-12-11
 
 - Clarified warnings when local projects load slowly and added regression coverage for late restoration.
 - Improved editor accessibility, canvas asset handling, backup previews, and error reporting in the inspector and production tools.
 - Updated Vite and Playwright configuration for isolated browser tests and review publishing.
 
-## [0.5.1](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.5.1) — Same source as 0.5.0 · 2026-12-09
+## 0.5.1 — Same source as 0.5.0 · 2026-12-09
 
 Both tags point to [commit 4db0d5f](https://github.com/aniketpotabatti/CardCraft/commit/4db0d5f). There were no additional source changes between these releases.
 
-## [0.5.0](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.5.0) — Canvas selection and previews · 2026-11-30
+## 0.5.0 — Canvas selection and previews · 2026-11-30
 
 - Added drag selection, selection of overlapping layers, zoom to selection, and in-place image replacement.
 - Added deleted-page recovery and preserved deleted pages in shared project data.
 - Added preview zoom, viewport navigation, and platform crop simulation. Expanded keyboard shortcuts and page actions.
 
-## [0.4.0](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.4.0) — Review sharing and production tools · 2026-11-29
+## 0.4.0 — Review sharing and production tools · 2026-11-29
 
 - Added review publishing and sharing controls, with changes to the review panel and project history.
 - Added design variables, linked components, Boolean shape operations, project fonts, and project-wide text tools.
 - Added CSV-based page generation, format resizing, and batch export controls.
 
-## [0.3.0](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.3.0) — Stock images and layer groups · 2026-11-29
+## 0.3.0 — Stock images and layer groups · 2026-11-29
 
 - Added Unsplash search and download through server middleware, with API integration tests.
 - Added grouping and ungrouping through shortcuts, context menus, and inspector controls.
 - Added watermark customization and improved media library and asset handling.
 
-## [0.2.0](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.2.0) — Editor and Gemini tools · 2026-11-27
+## 0.2.0 — Editor and Gemini tools · 2026-11-27
 
 - Added Gemini API key management, automatic caption retries, and clearer request errors.
 - Integrated the command palette into the toolbar and added precise numeric entry to scrub controls.
 - Improved ink tools, canvas effects, workspace panels, and collaboration link copying.
 
-## [0.1.0](https://github.com/aniketpotabatti/CardCraft/releases/tag/v0.1.0) — Initial release · 2026-11-25
+## 0.1.0 — Initial release · 2026-11-25
 
 Introduced CardCraft and its browser-based design goals. The initial tag contained the README, MIT license, and Git ignore rules.

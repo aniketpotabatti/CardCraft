@@ -1,3 +1,4 @@
+import { VisiblePreview } from "./VisiblePreview";
 import { ComponentLibrary } from "./ComponentLibrary";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { nanoid } from "nanoid";
@@ -513,11 +514,7 @@ export function Library({ tab: controlledTab, onTabChange }: { tab?: LibraryTab;
             <div className="grid gap-3 pt-1">
               {filteredTemplates.map(({ template: tmpl, pages }) => (
                 <article key={tmpl.id} draggable onDragStart={(event) => { event.dataTransfer.setData("text/template-id", tmpl.id); event.dataTransfer.effectAllowed = "copy"; }} className="group overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)] shadow-sm transition hover:border-sky-500/50 hover:shadow-md">
-                  <SlidePreview
-                    slide={pages[0]}
-                    className="mx-auto w-full max-h-[280px] border-b border-[var(--border-base)]"
-                    style={{ aspectRatio: `${pages[0].width} / ${pages[0].height}` }}
-                  />
+                  <VisiblePreview slide={pages[0]} className="w-full border-b border-[var(--border-base)]"/>
                   <div className="grid gap-2 p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">

@@ -1,11 +1,14 @@
 import { useViewport } from "./useViewport";
 import { pageName } from "../../model/names";
-import { useRef } from "react";
+import { useRef, useCallback, useLayoutEffect } from "react";
 import { ArrowUpRight, Move } from "lucide-react";
-import { SlidePreview } from "../panels/SlidePreview";
+import { VisiblePreview } from "../panels/VisiblePreview";
 import { useEditorStore } from "../../model/store";
 
-export function BoardView({ zoom, onOpenPage, pan, setPan }: { pan: { x: number; y: number }; setPan: React.Dispatch<React.SetStateAction<{ x: number; y: number }>>; zoom: number; onOpenPage: () => void }) {
+type Point = { x:number; y:number };
+export function BoardView({zoom,onOpenPage,pan}:{
+  pan:React.RefObject<Point>; zoom:number; onOpenPage:()=>void;
+}) {
   const project = useEditorStore((state) => state.project);
   const selectedId = useEditorStore((state) => state.selectedSlideId);
   const selectSlide = useEditorStore((state) => state.selectSlide);
@@ -14,6 +17,12 @@ export function BoardView({ zoom, onOpenPage, pan, setPan }: { pan: { x: number;
 
   const root = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const setPan=useCallback((update:Point | ((current:Point)=>Point))=>{
+    const next=typeof update==="function"?update(pan.current):update;
+    pan.current=next;
+    if(grid.current) grid.current.style.translate=next.x+"px "+next.y+"px";
+  },[pan]);
+  useLayoutEffect(()=>setPan(pan.current),[pan,setPan]);
   useViewport(root, setPan, grid);
   const columns = Math.ceil(Math.sqrt(project.slides.length));
   return <div ref={root}
@@ -22,7 +31,7 @@ export function BoardView({ zoom, onOpenPage, pan, setPan }: { pan: { x: number;
     onPointerDown={(event) => {
       if (event.button !== 0 || !event.isPrimary) return;
       suppressClick.current = false;
-      dragStart.current = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y, moved: false };
+      dragStart.current = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: pan.current.x, panY: pan.current.y, moved: false };
     }}
     onPointerMove={(event) => {
       const start = dragStart.current;
@@ -52,14 +61,14 @@ export function BoardView({ zoom, onOpenPage, pan, setPan }: { pan: { x: number;
     <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-1.5 rounded-md border border-[var(--border-base)] bg-[var(--bg-surface)]/90 px-2.5 py-1.5 text-[10px] text-[var(--text-muted)] shadow-sm backdrop-blur-sm">
       <Move className="size-3" /> Infinite canvas · drag to pan · Ctrl/⌘ + scroll to zoom
     </div>
-    <div ref={grid} className="absolute left-1/2 top-1/2 grid w-max gap-x-12 gap-y-12 p-12" style={{ gridTemplateColumns: `repeat(${columns}, auto)`, transform: `translate(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px)) scale(${zoom})`, transformOrigin: "center" }}>
+    <div ref={grid} className="absolute left-1/2 top-1/2 grid w-max gap-x-12 gap-y-12 p-12" style={{ gridTemplateColumns: `repeat(${columns}, auto)`, transform: `translate(-50%, -50%) scale(${zoom})`, transformOrigin: "center" }}>
       {project.slides.map((slide, index) => {
         const selected = slide.id === selectedId;
         const width = slide.width > slide.height ? 300 : 220;
         const label = pageName(slide, index);
         return <article key={slide.id} className="w-[220px]" style={{ width }}>
           <button type="button" onClick={() => selectSlide(slide.id)} onDoubleClick={() => { selectSlide(slide.id); onOpenPage(); }} aria-pressed={selected} className={`group relative block w-full overflow-hidden rounded-lg border bg-[var(--bg-surface)] p-1.5 text-left shadow-lg transition ${selected ? "border-sky-400 ring-2 ring-sky-400/30" : "border-[var(--border-strong)] hover:border-sky-400/60"}`}>
-            <SlidePreview slide={slide} className="w-full rounded" style={{ aspectRatio: `${slide.width} / ${slide.height}` }} />
+            <VisiblePreview slide={slide} className="w-full rounded"/>
             <span className="absolute right-3 top-3 grid size-7 place-items-center rounded-md bg-black/65 text-white opacity-0 transition group-hover:opacity-100" aria-hidden="true"><ArrowUpRight className="size-4" /></span>
           </button>
           <div className="mt-2 flex items-baseline justify-between gap-2 px-1">

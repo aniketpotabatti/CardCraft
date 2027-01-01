@@ -289,6 +289,26 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
   const selectLayers = useEditorStore(state => state.selectLayers);
   const filtered = orderedLayers(layers, true).filter(layer => !frameAncestors(layer, byId).some(parent => collapsed.has(parent.id)));
 
+  const virtual=filtered.length>80;
+  const rowHeight=36;
+  const [first,setFirst]=useState(0);
+  const startRow=virtual?Math.min(first,Math.max(0,filtered.length-48)):0;
+  const shown=virtual?filtered.slice(startRow,startRow+48):filtered;
+  useEffect(()=>{
+    const list=rows.current;
+    const viewport=list?.closest<HTMLElement>(".overflow-y-auto");
+    if(!visible || !virtual || !list || !viewport) return;
+    const measure=()=>{
+      const offset=viewport.getBoundingClientRect().top-list.getBoundingClientRect().top;
+      setFirst(Math.max(0,Math.floor(offset/rowHeight)-8));
+    };
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(viewport);
+    viewport.addEventListener("scroll",measure,{passive:true});
+    return ()=>{observer.disconnect();viewport.removeEventListener("scroll",measure);};
+  },[virtual,visible,slide?.id,filtered.length]);
+
   const [revealed, setRevealed] = useState({ selected, page: slide?.id });
   if (revealed.selected !== selected || revealed.page !== slide?.id) {
     setRevealed({ selected, page: slide?.id });
@@ -303,10 +323,19 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
   useEffect(() => {
     if (!visible || !pending.current) return;
     const row = rows.current?.querySelector('[data-selected="true"]');
+    if (!row && virtual && rows.current) {
+      const index=filtered.findIndex(layer=>selected.includes(layer.id));
+      const viewport=rows.current.closest<HTMLElement>(".overflow-y-auto");
+      if(viewport && index>=0) {
+        viewport.scrollTop+=rows.current.getBoundingClientRect().top-viewport.getBoundingClientRect().top+index*rowHeight;
+        setFirst(Math.max(0,index-8));
+      }
+      return;
+    }
     if (!row) return;
     row.scrollIntoView({ block: "nearest", inline: "nearest" });
     pending.current = false;
-  }, [visible, selected, collapsed]);
+  }, [visible, selected, collapsed, startRow, virtual, filtered]);
 
   function selectRow(event: React.MouseEvent, id: string) {
     onOpenPage();
@@ -324,8 +353,11 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
     <div className="flex h-full flex-col px-2 pb-2">
       <div ref={rows}>
         {filtered.length ? (
-          <div className="grid gap-0.5">
-            {filtered.map((layer) => {
+          <div className="grid gap-0.5" style={virtual?{
+            paddingTop:startRow*rowHeight,paddingBottom:(filtered.length-startRow-shown.length)*rowHeight,
+            gridAutoRows:rowHeight-2
+          }:undefined}>
+            {shown.map((layer) => {
               const isSelected = selected.includes(layer.id);
               const label = layerName(layer);
               const locked = layerIsLocked(layer, byId);
@@ -335,7 +367,7 @@ function LayersList({ onOpenPage, visible }: { onOpenPage: () => void; visible: 
               return (
                 <div
                   key={layer.id}
-                  data-selected={isSelected}
+                  data-layer-row={layer.id} data-selected={isSelected}
                   style={{ paddingInlineStart: 6 + frameAncestors(layer, byId).length * 12 }}
                   className={`group flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 transition-colors ${
                     isSelected

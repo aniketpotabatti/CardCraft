@@ -2,7 +2,7 @@ import { createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type Konva from "konva";
-import { StageCanvas } from "../editor/canvas/StageCanvas";
+
 import { pickLogoTone } from "../lib/luminance";
 import { rasterizeSvg, watermarkBox } from "../lib/svg-raster";
 import { useEditorStore } from "../model/store";
@@ -57,6 +57,8 @@ async function prepare(slide:Slide, assets:Source["assets"], signal?:AbortSignal
 }
 
 export async function renderPage<T>(slide:Slide,capture:(stage:Konva.Stage)=>T,source:Source=useEditorStore.getState(),signal?:AbortSignal) {
+  signal?.throwIfAborted();
+  const {StageCanvas}=await import("../editor/canvas/StageCanvas");
   signal?.throwIfAborted();
   const ready=prepare(slide,source.assets,signal);
   const media=signal ? await new Promise<Map<string,HTMLImageElement>>((resolve,reject)=>{

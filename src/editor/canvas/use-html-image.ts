@@ -20,8 +20,10 @@ export function useHtmlImage(url?: string) {
     img.src = url;
     return () => {
       cancelled = true;
+      img.onload = null;
+      if (!img.complete) img.removeAttribute("src");
     };
   }, [url]);
 
-  return image;
+  return image && image.getAttribute("src") === url ? image : undefined;
 }

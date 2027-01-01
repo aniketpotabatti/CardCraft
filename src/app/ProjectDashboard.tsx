@@ -1,3 +1,4 @@
+import { VisiblePreview } from "../editor/panels/VisiblePreview";
 import { useEffect, useMemo, useState } from "react";
 import { Archive, Copy, Download, Grid2X2, List, Pin, Plus, Star, Trash2, Upload } from "lucide-react";
 import { SlidePreview } from "../editor/panels/SlidePreview";
@@ -183,7 +184,7 @@ export function ProjectDashboard({ route, library, current, projects, loading, e
     <div className={"grid min-h-48 content-start gap-3 " + (list && !gallery ? "" : "sm:grid-cols-2 md:grid-cols-3")}>
       {gallery ? results.map(t => <button key={t.id} className="space-y-2 rounded-lg p-2 text-left hover:bg-[var(--bg-surface-elevated)]"
         onClick={() => run(() => create({ ...createProject(), name: t.title, slides: t.pages }))}>
-        <SlidePreview slide={t.pages[0]} className="h-44"/>
+        <VisiblePreview fixed slide={t.pages[0]} className="h-44"/>
         <strong>{t.title}</strong> · {t.pages.length} {t.pages.length === 1 ? "page" : "pages"}
       </button>) : visible.map(p => {
         const meta = details[p.id] ?? {};
@@ -247,7 +248,7 @@ export function ProjectDashboard({ route, library, current, projects, loading, e
     {home && <><h2 className="pt-4 text-lg font-semibold">Explore templates</h2>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">{results.slice(0,4).map(t=>
         <button key={t.id} className="text-left" onClick={()=>run(()=>create({...createProject(),name:t.title,slides:t.pages}))}>
-          <SlidePreview slide={t.pages[0]} className="mb-2 h-44"/>{t.title}
+          <VisiblePreview fixed slide={t.pages[0]} className="mb-2 h-44"/>{t.title}
         </button>)}</div></>}
     </>}
     <footer className="flex flex-wrap justify-between gap-2 border-t border-[var(--border-base)] pt-3 text-[var(--text-muted)]">

@@ -233,7 +233,7 @@ export function AppShell({route}:{route:string}) {
   const [viewport, setViewport] = useState(() => ({ id: project.id, positions: new Map<string, { x: number; y: number }>() }));
   if (viewport.id !== project.id) setViewport({ id: project.id, positions: new Map() });
   const pagePositions = viewport.positions;
-  const [boardPan, setBoardPan] = useState({ x: 0, y: 0 });
+  const boardPan = useRef({ x: 0, y: 0 });
   const modes = useRef({ board: true, boardZoom: 1, pageZoom: 1 });
   const setBoardMode = useCallback((value: boolean | ((old: boolean) => boolean)) => {
     const m = modes.current;
@@ -682,9 +682,19 @@ export function AppShell({route}:{route:string}) {
           assets: await captureProjectAssets(project),
         });
       }
-      const importedAssets = await Promise.all(Object.entries(nextAssets).map(async ([id, blob]) => [id, await assetSource(blob)] as const));
-      await saveProject(nextProject, project, nextAssets);
-      for (const [id, source] of importedAssets) registerAsset(id, { name: id, ...source });
+      const staged = new Map<string, Awaited<ReturnType<typeof assetSource>>>();
+      try {
+        for (const [id, blob] of Object.entries(nextAssets)) staged.set(id, await assetSource(blob));
+        await saveProject(nextProject, project, nextAssets);
+        for (const [id, source] of staged) {
+          registerAsset(id, { name: id, ...source });
+          staged.delete(id);
+        }
+      } finally {
+        for (const source of staged.values()) {
+          if (source.url.startsWith("blob:")) URL.revokeObjectURL(source.url);
+        }
+      }
       replaceProject(nextProject);
       showEditor(nextProject.id);
       setPendingImport(null);
@@ -1126,7 +1136,7 @@ export function AppShell({route}:{route:string}) {
             }}>
             <div style={{backgroundColor: preview ? undefined : canvasColor}} className="h-full w-full overflow-hidden rounded-xl border border-[var(--border-base)] bg-[var(--bg-surface-elevated)]/35 shadow-2xl backdrop-blur-xs">
               {boardMode && !preview ? (
-                <BoardView pan={boardPan} setPan={setBoardPan} zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
+                <BoardView pan={boardPan} zoom={zoom} onOpenPage={() => { setBoardMode(false); setActiveTool("move"); }} />
               ) : (
                 <Suspense
                   fallback={

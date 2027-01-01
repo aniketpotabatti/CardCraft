@@ -1,12 +1,13 @@
+import { commitTransform, cropWheel, hitLayers } from "./canvas-interactions";
 import { LayoutHandles } from "./LayoutHandles";
 import { renderCrop, useImageComparison } from "./image-edit";
 import { layoutText, styled } from "../../model/typography";
-import { adjustedImage } from "./paint-rendering";
+import { useEditingImage } from "./use-editing-image";
 import { snap } from "../../model/snapping";
 import { Rulers } from "./Rulers";
 import { useViewport } from "./useViewport";
 import { replaceLayerImage } from "../../lib/replace-layer-image";
-import { bindEffectGroup } from "./effect-rendering";
+import { renderTree } from "./artwork-tree";
 import type { Paint, ShapeLayer } from "../../model/types";
 import type { PrototypeTransition } from "../../model/types";
 import { gradientAxis, paintScene, shapePatternSource } from "./paint-rendering";
@@ -15,7 +16,7 @@ import { paintsFor, type PaintSlot } from "../../model/paints";
 import { hasShadow } from "../../model/types";
 import { DrawingSurface, type StrokeStyle } from "./DrawingSurface";
 import { isDrawingTool, vectorPath } from "../../model/drawing";
-import { frameAncestors, frameClipPath, groupableLayers, isFrame, isGroup, layerIsLocked, maskCandidate, orderedLayers, subtreeIds } from "../../model/frames";
+import { frameAncestors, groupableLayers, isFrame, isGroup, layerIsLocked, maskCandidate, orderedLayers, subtreeIds } from "../../model/frames";
 import type Konva from "konva";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Group, Image as KonvaImage, Layer, Line, Path, Rect, Ellipse, Stage, Text, Transformer } from "react-konva";
@@ -396,67 +397,15 @@ export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype
   }, [slide, layersById, updateLayers]);
 
   const onTransformerEnd = useCallback(() => {
-    const tr = trRef.current;
-    if (!tr) return;
-    const nodes = tr.getNodes();
-    if (!nodes.length) return;
-    const nodeToLayerId = new Map<Konva.Node, string>();
-    for (const [id, node] of Object.entries(boundNodes.current)) {
-      if (node) nodeToLayerId.set(node, id);
-    }
-    for (const node of nodes) {
-      const layerId = nodeToLayerId.get(node);
-      if (!layerId || !slide) continue;
-      const layer = slide.layers.find((l) => l.id === layerId);
-      if (!layer) continue;
-      const scaleX = node.scaleX();
-      const scaleY = node.scaleY();
-      const signX = Math.sign(scaleX) || 1;
-      const signY = Math.sign(scaleY) || 1;
-      node.scaleX(signX);
-      node.scaleY(signY);
-      if (isTextLayer(layer)) {
-        updateLayer(layerId, {
-          x: node.x(),
-          y: node.y(),
-          rotation: node.rotation(),
-          width: Math.max(40, layer.width * Math.abs(scaleX)),
-          fontSize: Math.max(12, layer.fontSize * Math.abs(scaleY)),
-        });
-      } else if (isShapeLayer(layer) || isImageLayer(layer)) {
-        updateLayer(layerId, {
-          x: node.x(),
-          y: node.y(),
-          rotation: node.rotation(),
-          width: Math.max(1, layer.width * Math.abs(scaleX)),
-          height: Math.max(1, layer.height * Math.abs(scaleY)),
-        });
-      }
-    }
-    tr.getLayer()?.batchDraw();
+    commitTransform(trRef.current, boundNodes, slide, updateLayer);
   }, [slide, updateLayer]);
 
   const onWheel = (event: Konva.KonvaEventObject<WheelEvent>) => {
-    if (!event.evt.altKey || event.evt.ctrlKey || event.evt.metaKey || presenting || !selected || !isImageLayer(selected)) return;
-    event.evt.preventDefault();
-    const currentCrop = selected.crop ?? { x: 0.5, y: 0.5, zoom: 1 };
-    const next = Math.min(4, Math.max(1, currentCrop.zoom + (event.evt.deltaY > 0 ? -0.08 : 0.08)));
-    updateLayer(selected.id, { crop: { ...currentCrop, zoom: next } });
+    if (!presenting) cropWheel(event, selected, updateLayer);
   };
 
   function layersAt(stage: Konva.Stage, point: { x: number; y: number }) {
-    return [...renderLayers].reverse().filter(layer => {
-      const node = boundNodes.current[layer.id];
-      if (!node?.isVisible() || locked(layer)) return false;
-      const inside = (node: Konva.Node) => {
-        const box = node.getClientRect({ relativeTo: stage, skipShadow: true });
-        return point.x >= box.x && point.y >= box.y && point.x <= box.x + box.width && point.y <= box.y + box.height;
-      };
-      return inside(node) && frameAncestors(layer, layersById).every(parent => {
-        const clip = boundNodes.current[parent.id];
-        return !parent.clipContent || Boolean(clip && inside(clip));
-      });
-    });
+    return hitLayers(stage, point, renderLayers, layersById, boundNodes, locked);
   }
 
   const onContextMenu = (event: Konva.KonvaEventObject<MouseEvent>) => {
@@ -862,42 +811,6 @@ export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype
     );
   };
 
-  const renderTree = () => {
-    const children = new Map<string | undefined, CanvasLayer[]>();
-    for (const layer of renderLayers) {
-      if (layer.visible === false) continue;
-      const parent = layer.parentId && layersById.has(layer.parentId) ? layer.parentId : undefined;
-      const siblings = children.get(parent);
-      if (siblings) siblings.push(layer);
-      else children.set(parent, [layer]);
-    }
-    const visited = new Set<string>();
-    function render(layer: CanvasLayer): ReactNode {
-      if (visited.has(layer.id)) return null;
-      visited.add(layer.id);
-      const frame = isFrame(layer) ? layer : undefined;
-      const effects = frame?.isMask ? [] : layer.effects ?? [];
-      const filtered = effects.some(effect => effect.visible && !effect.legacy);
-      const clips = frameAncestors(layer, layersById).filter(parent => parent.clipContent);
-      const clip = (content: ReactNode) => clips.reduceRight<ReactNode>((child, parent) =>
-        <Group key={layer.id} name="artwork-clip" clipFunc={() => [frameClipPath(parent)]}>{child}</Group>, content);
-      const artwork = <Group key={layer.id} name="artwork-layer" exportLayerId={layer.id}
-        ref={frame ? undefined : node => bindEffectGroup(node, { effects, blend: layer.blendMode })}>
-        {renderArtwork(frame?.isMask ? { ...frame, fillVisible: false, strokeVisible: false, fills: [], strokes: [],
-          additionalFills: [], shadow: 0, shadowEnabled: false } : layer)}
-      </Group>;
-      if (!frame) return clip(artwork);
-      return clip(<Group key={layer.id} name="frame-stack" frameOwner={layer.id}
-        isolated={Boolean(frame.isolated && !filtered)}
-        globalCompositeOperation={frame.isolated && !filtered ? frame.blendMode : undefined}
-        ref={node => bindEffectGroup(node, { effects, blend: frame.blendMode, frame })}>
-        {artwork}
-        {(children.get(layer.id) ?? []).map(render)}
-      </Group>);
-    }
-    return [...(children.get(undefined) ?? []).map(render), ...renderLayers.filter(layer => layer.visible !== false && !visited.has(layer.id)).map(render)];
-  };
-
   const logoCanvas = snapshot?.logo ?? liveLogo;
   const canvas = (
         <Stage
@@ -972,7 +885,7 @@ export function StageCanvas({ snapshot, pagePositions, stroke, onFollowPrototype
                   onTap={beginTextFromHint}
                 />
               )}
-              {renderTree()}
+              {renderTree(renderLayers, layersById, renderArtwork)}
             </Group>
             {slide.watermark.enabled && customWatermark && (
               <Group x={wmBox.x} y={wmBox.y} opacity={slide.watermark.opacity} listening={false} name="creator-watermark">
@@ -1439,8 +1352,7 @@ function SlottedImage({
   const original = decoded ?? liveImage;
   const comparing = useImageComparison(state => state.id === layer.id) && !hideUi;
   const adjustments = comparing ? undefined : layer.adjustments;
-  const source = useMemo(() => original && !videoUrl ? adjustedImage(original, adjustments) : original,
-    [original, videoUrl, adjustments]);
+  const source = useEditingImage(original,videoUrl ? undefined : adjustments,!decoded && !videoUrl && !hideUi);
   const customCrop = !videoUrl && !!(layer.cropAngle || layer.imageMask);
   const {crop:focus, cropAngle, imageMask, width, height} = layer;
   const image = useMemo(() => source && customCrop ? renderCrop(source, {crop:focus,cropAngle,imageMask,width,height}) : source,
